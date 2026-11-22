@@ -7,9 +7,12 @@ from __future__ import annotations
 
 from copy import deepcopy
 from decimal import Decimal
+from datetime import date
 import json
 import re
-from quote_matching import quote_matches
+from quote_matching import quote_matches, direct_quote_matches
+from quarterly_evidence import quarter_records, QUARTER_IDS
+from repair_context import compact_repair_packet
 
 from equity_desk import ROOT, CONCEPTS, index_details, number, save_json
 
@@ -96,7 +99,8 @@ def section_ranges(text, item):
 
 def line_record(document, lines, i, accession, period):
     return {'source_id': f'{document}:L{i+1}', 'kind': 'line', 'quote': lines[i],
-            'document': document, 'line': i+1, 'filing': accession, 'period_end': period}
+            'document': document, 'line': i+1, 'filing': accession,
+            'filing_period_end': period, 'period_end': None}
 
 
 def exhibit_mda_ranges(text):
@@ -125,6 +129,7 @@ def fact_record(entity, name, period, row):
         return {'source_id': source_id, 'kind': 'missing', 'quote': f'{name} {period}: unavailable', 'value': None}
     quote = (f"{name} = {number(row['val'])} {row['unit']}; {row['tag']}; "
              f"start={row.get('start', 'instant')}; end={row['end']}; filing={row['accn']}")
+    if row.get('period_kind'):quote = row['period_kind']+' '+period+': '+quote
     return {'source_id': source_id, 'kind': 'fact', 'quote': quote, 'value': row['val'],
             'tag': row['tag'], 'period_start': row.get('start'), 'period_end': row['end'],
             'filing': row['accn'], 'unit': row['unit'], 'filing_url': row['filing_url']}
@@ -148,6 +153,23 @@ def ratio_record(entity, name, result, sources, inputs, period_end):
 
 
 class SourceBundle:
+    @classmethod
+    def unavailable(cls, desk):
+        """Retain the bundle interface after a recorded source failure.
+
+        Empty entities make the normal calculator reject every request. No
+        source, numerical input or required metric is fabricated here.
+        """
+        bundle = cls.__new__(cls)
+        bundle.desk = desk
+        bundle.sources = {}
+        bundle.groups = {group: [] for groups in CATALOGUE.values() for group in groups}
+        bundle.entities = {}
+        bundle.required_metrics = []
+        bundle.required_quarter_metrics = []
+        bundle.additional_documents = []
+        return bundle
+
     def __init__(self, desk):
         self.desk = desk
         self.sources = {}
@@ -157,6 +179,10 @@ class SourceBundle:
         self.additional_documents = []
         folder = desk.folder()
         selections = desk.selections()
+        if self.entities['subject'].get('mode')=='quarterly':
+            from quarterly_mode import populate_bundle
+            populate_bundle(self,desk)
+            return
         self.add('facts', {'source_id': 'identity:subject', 'kind': 'identity',
                           'quote': 'Subject: ' + desk.company()['title'] + '; ticker=' + desk.args.ticker})
         annual = (folder / '10-K.txt').read_text(encoding='utf-8').splitlines()
@@ -195,6 +221,13 @@ class SourceBundle:
         for i in sorted(quarter_indices):
             self.add('quarter', line_record('earnings_release_99_1', release, i,
                      selections['8-K']['accessionNumber'], selections['8-K'].get('reportDate')))
+        self.required_quarter_metrics=list(QUARTER_IDS)
+        currency=(desk.facts()['concepts']['revenue']['current'] or {}).get('unit')
+        quarter=quarter_records('\n'.join(release),matches,selections['8-K']['accessionNumber'],currency)
+        for record in quarter.values():
+            self.add('quarter',record)
+            self.required_metrics.append(record['source_id'])
+        save_json(folder/'quarterly_facts.json',quarter)
         self.add_facts('subject', desk.facts(), 'facts')
         price = desk.args.price
         self.add('price', {'source_id': 'input:price', 'kind': 'price', 'value': price,
@@ -265,7 +298,7 @@ class SourceBundle:
 
     def add_facts(self, entity, facts, group):
         for name, concept in facts['concepts'].items():
-            for period in ('current', 'prior'):
+            for period in facts.get('period_keys',('current', 'prior')):
                 record = fact_record(entity, name, period, concept[period])
                 self.add(group, record)
                 self.required_metrics.append(record['source_id'])
@@ -316,15 +349,19 @@ def check_claim(claim, sources, allowed, role):
         issues.append('Every claim needs text and a source quote.')
     if role == FINANCIAL and re.search(r'\d', claim.get('text', '')):
         issues.append('Put numbers in cited source records/metrics, not model-authored prose.')
+    if role == FINANCIAL and not peer_pe_supported(claim,sources):
+        issues.append('Peer P/E comparison lacks cited Python P/E results with saved prices and annual diluted EPS for subject and peers.')
     for citation in claim.get('evidence', []):
         key, quote = citation.get('source_id'), citation.get('quote', '')
         source = sources.get(key)
         if (key not in allowed or not source or not quote.strip()
-                or not quote_matches(quote, source.get('quote', ''))
+                or not direct_quote_matches(quote, source.get('quote', ''))
                 or len(quote.strip()) < min(12, len(source.get('quote', '').strip()))):
             issues.append('A quote is absent from the assigned source line or source record: ' + str(key))
         elif role == RESEARCH and source['kind'] != 'line':
             issues.append('Research claims must quote a document line.')
+        elif source.get('source_class')=='skill-output' and re.search(r'\d',claim.get('text','')) and not direct_quote_matches(claim['text'],source['quote']):
+            issues.append('A numerical skill claim must be a literal file excerpt; roles cannot recompute or derive skill numbers.')
     cited_ratios = {c['source_id'] for c in claim.get('evidence', [])
                     if sources.get(c['source_id'], {}).get('kind') == 'ratio'}
     calculations = set(claim.get('calculation_ids', []))
@@ -336,6 +373,36 @@ def check_claim(claim, sources, allowed, role):
         if key not in allowed or sources.get(key, {}).get('kind') != 'ratio':
             issues.append('Unknown Python calculator result: ' + key)
     return issues
+
+
+def peer_pe_supported(claim,sources):
+    text=claim.get('text','')
+    pe=re.search(r'\bP\s*/\s*E\b|price[\s\u2010\u2011-]+to[\s\u2010\u2011-]+earnings|earnings\s+multiple',text,re.I)
+    comparison=re.search(r'peer|competitor|industry|sector',text,re.I)
+    if not (pe and comparison): return True
+    if re.search(r'\b(?:unavailable|not available|not supported)\b',text,re.I) and not re.search(
+            r'\b(?:high|low|higher|lower|premium|discount|above|below|cheaper|expensive)\b',text,re.I): return True
+    supported=set()
+    for citation in claim.get('evidence',[]):
+        record=sources.get(citation.get('source_id'),{})
+        parts=record.get('source_id','').split(':')
+        if (len(parts)!=3 or parts[0]!='ratio' or parts[2]!='price_to_earnings'
+                or record.get('kind')!='ratio' or record.get('value') is None): continue
+        operands=record.get('inputs',[])
+        prices=[r for r in operands if r.get('kind')=='price' and r.get('value') is not None
+                and (r.get('entity') or ('subject' if r.get('source_id')=='input:price' else None))==parts[1]]
+        eps=[r for r in operands if r.get('kind')=='fact' and r.get('tag')=='us-gaap:EarningsPerShareDiluted'
+             and r.get('source_id','').startswith('fact:'+parts[1]+':') and r.get('unit')=='USD/shares'
+             and r.get('value') is not None and r.get('period_start') and r.get('period_end')]
+        annual=[]
+        for row in eps:
+            try:
+                if 300<=(date.fromisoformat(row['period_end'])-date.fromisoformat(row['period_start'])).days<=400:
+                    annual.append(row)
+            except ValueError: pass
+        if prices and annual:
+            supported.add(parts[1])
+    return 'subject' in supported and len(supported)>1
 
 
 class StrategyManager:
@@ -358,21 +425,30 @@ class StrategyManager:
         expected = {'instructions': assignment['expected_output'],
                     'parts': titles or [part for part in PARTS if OWNERS[part] == role],
                     'required_metric_ids': self.bundle.required_metrics if role == FINANCIAL else []}
+        if role==RESEARCH and getattr(self.bundle,'skill_file',None):expected['skill_files']=[deepcopy(self.bundle.skill_file)]
+        if getattr(self.desk.args,'mode','annual')=='quarterly':
+            expected['reporting_mode']='quarterly'
+            expected['period_policy']='Use only the selected 10-Q. Current/prior are comparable quarters; ytd_current/ytd_prior are separate year-to-date intervals. Each metric quotes exact accession, start and end. Never call these annual results or annualize them. Missing facts/sections and annual P/E remain unavailable. Business and MD&A are the actual assigned 10-Q note and Item 2; release is actual 10-Q source text, not an earnings release.'
         if role in (RESEARCH, FINANCIAL):
             expected['format_rules'] = [
                 'Return every requested part exactly once with nonempty supported claims. Never resolve an issue by emptying a section.',
                 'Copy evidence.quote literally from the assigned record.quote, preferably the complete quote. Do not rewrite punctuation, spaces, dates, amounts, or start=instant fields.',
                 'A source ID is not a quotation. Each evidence object needs both source_id and the literal quote.',
+                'Direct quotes must be exact contiguous source excerpts, with no inserted ellipses. Quote the full source sentence when values are paired by year; retain all paired years and values and the governing unit evidence.',
                 'Preserve valid claims and fix only the identified defects; do not discard the analysis.']
             if role == FINANCIAL:
                 expected['format_rules'].extend([
                     'claim.text must contain NO digits, including dates, years, amounts, percentages, or numbered labels. Put them only in evidence.quote and selected metric_ids.',
-                    'Explain annual performance, quarter, peers and definitions in words; Python renders all numerical metrics and arithmetic.',
+                    ('Explain quarter and separately labeled year-to-date performance, peers and definitions in words; no annualization. Python renders all numerical metrics and arithmetic.' if getattr(self.desk.args,'mode','annual')=='quarterly' else 'Explain annual performance, quarter, peers and definitions in words; Python renders all numerical metrics and arithmetic.'),
                     'Every cited ratio source_id must also appear in that claim.calculation_ids.'])
+                expected['required_quarter_metric_ids']=self.bundle.required_quarter_metrics
+                expected['format_rules'].append('Cite every required quarter metric in the Valuation Insights claims: latest total revenue, comparable prior-year quarter total revenue, Python quarter growth, and GAAP diluted EPS. Keep these separate from annual facts. Peer operating margins and EPS alone cannot support a peer P/E comparison.')
         if feedback and role in self.outputs:
             expected['previous_draft_to_repair'] = deepcopy(self.outputs[role])
-        return {'task': task, 'context': context,
-                'expected_output': expected}
+        packet = {'task': task, 'context': context, 'expected_output': expected}
+        if role == FINANCIAL and feedback and role in self.outputs:
+            packet = compact_repair_packet(packet)
+        return packet
 
     def analyst(self, role, titles=None, feedback=None):
         titles = titles or [part for part in PARTS if OWNERS[part] == role]
@@ -380,9 +456,18 @@ class StrategyManager:
         output = self.calls.call(role, self.packet(role, titles, feedback), schema,
                                  calculator=self.bundle.calculator if role == FINANCIAL else None)
         if role == FINANCIAL:
+            withheld=[]
+            for part in output.get('parts',[]):
+                withheld.extend(c for c in part['claims'] if not peer_pe_supported(c,self.bundle.sources))
+                part['claims']=[c for c in part['claims'] if peer_pe_supported(c,self.bundle.sources)]
+            if withheld:
+                suffix='repair' if feedback else 'initial'
+                save_json(self.desk.folder()/f'financial_analyst_peer_pe_withheld_{suffix}.json',
+                          {'reason':'No cited saved prices and Python annual P/E results for subject and peers.',
+                           'claims':withheld})
             # A model may select IDs, but only Python supplies their numbers and provenance.
             output['metrics'] = {key: deepcopy(self.bundle.sources[key]) for key in output.get('metric_ids', [])
-                                 if key in self.bundle.sources and self.bundle.sources[key]['kind'] in {'fact', 'ratio', 'price', 'missing'}}
+                                 if key in self.bundle.sources and self.bundle.sources[key]['kind'] in {'fact', 'quarter_fact', 'ratio', 'price', 'missing'}}
             for part in output.get('parts', []):
                 for claim in part['claims']:
                     for key in claim.get('calculation_ids', []):
@@ -415,6 +500,13 @@ class StrategyManager:
                 missing = set(self.bundle.required_metrics) - set(output.get('metrics', {}))
                 if missing:
                     issues[PARTS[2]].append('Missing required facts/ratios: ' + ', '.join(sorted(missing)))
+                cited={e.get('source_id') for claim in part_claims(output,PARTS[2]) for e in claim.get('evidence',[])}
+                missing_quarter=set(self.bundle.required_quarter_metrics)-cited
+                if missing_quarter:
+                    issues[PARTS[2]].append('Missing quarterly analysis citations: '+', '.join(sorted(missing_quarter)))
+                unavailable=[key for key in self.bundle.required_quarter_metrics if self.bundle.sources[key].get('value') is None]
+                if unavailable:
+                    issues[PARTS[2]].append('Quarter evidence unavailable; no annual substitution: '+', '.join(unavailable))
         advisor = self.outputs[ADVISOR]
         metrics = self.outputs[FINANCIAL].get('metrics', {})
         metric = metrics.get(advisor.get('deciding_metric_id'))
@@ -523,14 +615,16 @@ class StrategyManager:
     @staticmethod
     def citation(record):
         fields = [record['source_id']]
-        for key in ('filing', 'tag', 'line', 'period_start', 'period_end'):
+        for key in ('filing', 'tag', 'line', 'period_start', 'period_end','duration','unit','column'):
             if record.get(key) is not None:
                 fields.append(f'{key}={record[key]}')
         return '; '.join(fields)
 
     @classmethod
     def render_source(cls, record):
-        rendered = record['quote'] + ' [' + cls.citation(record) + ']'
+        display=(record['source_id']+': '+str(record['value'])+' '+record['unit']
+                 if record['kind']=='quarter_fact' else record['quote'])
+        rendered = display + ' [' + cls.citation(record) + ']'
         if record['kind'] == 'ratio':
             rendered += '; inputs: ' + ' | '.join(cls.render_source(row) for row in record['inputs'])
         return rendered

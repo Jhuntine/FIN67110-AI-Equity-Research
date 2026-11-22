@@ -23,6 +23,7 @@ from desk_verifier import Verifier
 
 
 class TeamState(BaseModel):
+    mode: str = 'annual'
     ticker: str = ''
     peers: list[str] = Field(default_factory=list)
     price: float | None = None
@@ -46,7 +47,7 @@ class Runtime:
     def steps(self, state):
         print('Steps', flush=True)
         state.node_order.append('Steps')
-        args = argparse.Namespace(ticker=state.ticker,peers=state.peers,price=state.price,step=None)
+        args = argparse.Namespace(ticker=state.ticker,peers=state.peers,price=state.price,step=None,mode=state.mode)
         self.desk = self.desk_factory(args)
         results = []
         for tool in tools_for(self.desk):
@@ -66,7 +67,7 @@ class Runtime:
                     self.desk._folder, self.desk.stamp = folder, stamp
                 state.folder = str(folder)
                 audit(folder,'steps_input',{'task':'Run the seven SEC data tools in order.',
-                       'context':{'ticker':state.ticker,'peers':state.peers,'price':state.price},
+                       'context':{'ticker':state.ticker,'peers':state.peers,'price':state.price,'mode':state.mode},
                        'expected_output':'Saved filing texts, facts, ratios, release lines and peer facts.'})
             audit(state.folder,f'step_{tool.step}_input',{'tool':tool.name,'arguments':{},
                   'ticker':state.ticker,'peers':state.peers,'price':state.price})
@@ -198,17 +199,19 @@ class VerificationFlow(Flow[VerificationState]):
         return result['path']
 
 
-def copy_saved_run(source, parent=None):
+def copy_saved_run(source, parent=None, report=None):
     source = Path(source).expanduser().resolve()
     if not source.is_dir() or not (source/'report.md').is_file():
         raise ValueError('--verify-only must name a saved run folder containing report.md')
+    selected_report=Path(report).expanduser().resolve() if report else source/'report.md'
+    if not selected_report.is_file():raise ValueError('--report must name an existing revised Markdown report')
     company = re.split(r'_\d{4}-\d{2}-\d{2}_',source.name,maxsplit=1)[0]
     destination,stamp = unique_folder(company, parent)
-    names = ['report.md','facts.json','peers.json','verification_facts.json','companyfacts_raw.json']
+    names = ['report.md','facts.json','peers.json','verification_facts.json','quarterly_facts.json','companyfacts_raw.json']
     names += [p.name for p in source.glob('peer_*_companyfacts_raw.json')]
     names += [p.name for p in source.glob('*.txt')]
     for name in dict.fromkeys(names):
-        path = source/name
+        path = selected_report if name=='report.md' else source/name
         if path.is_file(): shutil.copyfile(path,destination/name)
     # Only exact-packet, schema-valid completed responses can establish meaning.
     # Failed attempts are copied only to schedule smaller packets, never as proof.
@@ -226,7 +229,9 @@ def copy_saved_run(source, parent=None):
                 cached_input['instructions']=json.loads(node.read_text()).get('instructions')
         save_json(cache/f'cached_{index:03d}_input.json',cached_input)
         shutil.copyfile(output,cache/f'cached_{index:03d}_output.json')
-    save_json(destination/'run.json',{'mode':'verify-only','source_run':str(source),'run_time':stamp})
+    metadata={'mode':'verify-only','source_run':str(source),'run_time':stamp}
+    if report:metadata['source_report']=str(selected_report)
+    save_json(destination/'run.json',metadata)
     return destination
 
 
@@ -235,10 +240,16 @@ def main(argv=None):
     parser.add_argument('ticker',nargs='?')
     parser.add_argument('--peers',nargs='+',default=[],help='Space- or comma-separated tickers')
     parser.add_argument('--price',type=float,help='Positive USD price per share')
+    parser.add_argument('--mode',choices=['annual','quarterly'],default='annual',help='Annual is the default; quarterly uses only the selected 10-Q, without annualizing')
+    parser.add_argument('--reuse-sec-inputs',type=Path,help='Reuse one issuer\'s saved identity, filing history, company facts and validated SEC responses')
     parser.add_argument('--verify-only',type=Path,help='Verify a saved run in a new folder; run no other nodes')
+    parser.add_argument('--report',type=Path,help='With --verify-only, check this revised report using the saved run evidence')
     args = parser.parse_args(argv)
     if args.verify_only and (args.ticker or args.peers or args.price is not None):
         parser.error('--verify-only cannot be combined with ticker, --peers or --price')
+    if args.verify_only and (args.reuse_sec_inputs or args.mode!='annual'):
+        parser.error('--verify-only uses the saved run mode and cannot be combined with --mode or --reuse-sec-inputs')
+    if args.report and not args.verify_only:parser.error('--report requires --verify-only')
     if not args.verify_only and not args.ticker:
         parser.error('Supply a ticker or --verify-only SAVED_RUN_FOLDER')
     if args.price is not None and (not math.isfinite(args.price) or args.price <= 0):
@@ -248,7 +259,7 @@ def main(argv=None):
     if not key or key=='paste-here': parser.error('Set API_KEY in .env')
     try:
         if args.verify_only:
-            folder = copy_saved_run(args.verify_only)
+            folder = copy_saved_run(args.verify_only,report=args.report) if args.report else copy_saved_run(args.verify_only)
             flow = VerificationFlow(SingleCalls(key,folder))
             flow.kickoff(inputs={'folder':str(folder)})
             print('Run folder: '+str(folder),flush=True)
@@ -259,8 +270,8 @@ def main(argv=None):
         if not ua or 'your-email@' in ua.lower() or not re.search(r'\S+@\S+\.\S+',ua):
             parser.error('Set SEC_USER_AGENT in .env to your name and real email')
         peers = list(dict.fromkeys(t.upper() for item in args.peers for t in item.split(',') if t))
-        flow = EquityTeamFlow(Runtime(key,SecClient(ua)))
-        flow.kickoff(inputs={'ticker':args.ticker.upper(),'peers':peers,'price':args.price})
+        flow = EquityTeamFlow(Runtime(key,SecClient(ua,args.reuse_sec_inputs,args.ticker)))
+        flow.kickoff(inputs={'ticker':args.ticker.upper(),'peers':peers,'price':args.price,'mode':args.mode})
         return 0 if flow.state.outputs['Run Status']['status']=='passed' else 1
     except Exception as exc:
         print('Desk run failed ('+type(exc).__name__+'). Inspect the saved node audit files.',file=sys.stderr)

@@ -1,0 +1,128 @@
+"""Conservative quarter extraction from saved Step 6 anchors and original text.
+
+Only explicit consolidated tables with paired current/prior quarter columns are
+supported. Missing or ambiguous evidence stays unavailable; annual facts are not
+inputs. Monetary values retain the table's scale, without model conversions.
+"""
+from copy import deepcopy
+from datetime import datetime, timedelta
+from decimal import Decimal, InvalidOperation
+import re
+
+from desk_verifier import arithmetic, numeric
+
+QUARTER_IDS = ('quarter:subject:revenue:current', 'quarter:subject:revenue:prior',
+               'quarter:subject:diluted_eps:current', 'ratio:subject:quarter_revenue_growth_pct')
+WORDS = {'three':3, 'six':6, 'nine':9, 'twelve':12, 'thirteen':13,
+         'fourteen':14, 'sixteen':16, 'seventeen':17, 'fifty-two':52, 'fifty-three':53}
+DURATION = re.compile(r'\b(\d+|'+ '|'.join(WORDS)+r')\s+(weeks?|months?)\s+ended\b',re.I)
+DATES = re.compile(r'\b[A-Za-z]+\s+\d{1,2},\s+\d{4}\b')
+STATEMENT = re.compile(r'consolidated\s+statements?\s+of\s+(?:income|operations|earnings)',re.I)
+
+
+def values(line):
+    result=[]
+    for cell in line.split('|')[1:]:
+        cell=cell.strip().replace('$','').replace(',','').replace('−','-').strip()
+        if re.fullmatch(r'\(?-?\d+(?:\.\d+)?\)?',cell):
+            result.append(Decimal('-'+cell[1:-1] if cell.startswith('(') and cell.endswith(')') else cell))
+    return result
+
+
+def date_value(text):
+    for pattern in ('%B %d, %Y','%b %d, %Y'):
+        try: return datetime.strptime(text,pattern).date()
+        except ValueError: pass
+    raise ValueError('Unrecognized explicit quarter date.')
+
+
+def quarter_records(text, matches, accession, currency='USD'):
+    records={key:{'source_id':key,'kind':'missing','value':None,
+                  'quote':'Quarter evidence unavailable.'} for key in QUARTER_IDS}
+    lines=text.splitlines()
+    def original_anchor(entry):
+        index=int(entry['line'])-1
+        if not 0<=index<len(lines) or entry['text']!=lines[index]:
+            raise ValueError('Saved Step 6 anchor does not match the original release line.')
+        return index
+    def location(index):
+        return {'kind':'line','document':'earnings_release_99_1','line':index+1,
+                'quote':lines[index],'filing':accession}
+    try:
+        if currency!='USD': raise ValueError('Quarter currency cannot be established as USD.')
+        anchors=[original_anchor(e) for e in matches.get('revenue',[])]
+        candidates={i for a in anchors for i in range(max(0,a-5),min(len(lines),a+6))
+                    if re.match(r'^\s*total\s+revenues?\s*\|',lines[i],re.I)}
+        if len(candidates)!=1: raise ValueError('No unique total-revenue row beside the saved Step 6 anchor.')
+        revenue_line=candidates.pop()
+        statement=max((i for i in range(revenue_line) if STATEMENT.search(lines[i])),default=-1)
+        if statement<0: raise ValueError('No identifiable consolidated income statement.')
+        if re.search(r'non.?GAAP|adjusted', ' '.join(lines[max(0,statement-1):statement+2]),re.I):
+            raise ValueError('Adjusted/non-GAAP table cannot supply the GAAP quarter.')
+        unit_line=max((i for i in range(statement,revenue_line)
+                       if re.search(r'(?:dollars?|USD)\s+in\s+(?:millions|thousands)',lines[i],re.I)
+                       and re.search(r'except.*per.share',lines[i],re.I)),default=-1)
+        duration_line=max((i for i in range(statement,revenue_line) if DURATION.search(lines[i])),default=-1)
+        date_line=max((i for i in range(statement,revenue_line) if len(DATES.findall(lines[i]))>=2),default=-1)
+        if min(unit_line,duration_line,date_line)<0: raise ValueError('Quarter units, duration or dates are not explicit.')
+        durations=[(int(m[1]) if m[1].isdigit() else WORDS[m[1].lower()],m[2].lower().rstrip('s'))
+                   for m in DURATION.finditer(lines[duration_line])]
+        dates=[date_value(d) for d in DATES.findall(lines[date_line])]
+        quarter_groups=[i for i,(n,u) in enumerate(durations) if (u=='month' and n==3) or (u=='week' and 12<=n<=17)]
+        if len(quarter_groups)!=1 or len(dates)!=2*len(durations):
+            raise ValueError('Cannot map one comparable quarter pair separately from annual/YTD columns.')
+        column=quarter_groups[0]*2; current,prior=dates[column:column+2]
+        if not 350<=(current-prior).days<=380: raise ValueError('Dates are not comparable prior-year quarters.')
+        n,unit=durations[quarter_groups[0]]; duration=f'{n} {unit}s'
+        scale=re.search(r'\bin\s+(millions|thousands)\b',lines[unit_line],re.I)[1].lower()
+        amounts=values(lines[revenue_line])
+        if len(amounts)!=len(dates): raise ValueError('Revenue cells do not match explicit period columns.')
+        headers=[location(i) for i in (statement,unit_line,duration_line,date_line)]
+        def record(key,value,index,period,measurement):
+            start=(period-timedelta(days=n*7-1)).isoformat() if unit=='week' else None
+            return {'source_id':key,'kind':'quarter_fact','value':numeric(value),
+                    **{k:v for k,v in location(index).items() if k!='kind'},
+                    'period_start':start,'period_end':period.isoformat(),'duration':duration,
+                    'start_basis':'Derived inclusively from the explicitly stated week count and end date.' if start else 'Start date not stated; retain the explicit duration and end date.',
+                    'unit':measurement,'column':column if period==current else column+1,
+                    'period_evidence':deepcopy(headers),'basis':'GAAP as reported; not adjusted.'+
+                    (' Unaudited.' if re.search(r'unaudited',lines[unit_line],re.I) else '')}
+        a=record(QUARTER_IDS[0],amounts[column],revenue_line,current,'USD '+scale)
+        b=record(QUARTER_IDS[1],amounts[column+1],revenue_line,prior,'USD '+scale)
+        records[a['source_id']]=a;records[b['source_id']]=b
+        if amounts[column+1]>0:
+            operands=[{'name':'a','value':a['value']},{'name':'b','value':b['value']}]
+            value,calculation=arithmetic('(a / b - 1) * 100',operands)
+            records[QUARTER_IDS[3]]={'source_id':QUARTER_IDS[3],'kind':'ratio','value':value,
+                'quote':'Comparable prior-year quarter revenue growth: '+calculation,
+                'arithmetic':calculation,'inputs':[deepcopy(a),deepcopy(b)],'period_end':current.isoformat()}
+        else: records[QUARTER_IDS[3]]['quote']='Quarter growth unavailable: prior-quarter revenue must be positive.'
+        eps_anchors=[original_anchor(e) for e in matches.get('diluted_eps',[])]
+        if not eps_anchors: raise ValueError('No saved Step 6 diluted-EPS evidence.')
+        eps_candidates=[]
+        for i in range(revenue_line+1,len(lines)):
+            if re.search(r'shares\s+(?:used|outstanding)|consolidated\s+balance',lines[i],re.I): break
+            if re.match(r'^\s*(?:Diluted|Assuming dilution)\s*\|',lines[i],re.I):
+                if not re.search(r'(?:income|earnings)\s+per\s+(?:common\s+)?share',' '.join(lines[max(statement,i-5):i]),re.I): continue
+                if re.search(r'adjusted|non.?GAAP',' '.join(lines[max(statement,i-5):i+1]),re.I): continue
+                eps_candidates.append(i)
+        if len(eps_candidates)!=1: raise ValueError('No unique GAAP diluted EPS row, distinct from diluted share counts.')
+        eps_line=eps_candidates[0]; eps=values(lines[eps_line])
+        supported=any(abs(eps_line-i)<=5 for i in eps_anchors)
+        if not supported:
+            for i in eps_anchors:
+                match=re.search(r'\bquarter\b.*?(\(?[-−]?\$?\s*\d[\d,]*(?:\.\d+)?\)?)\s+per\s+diluted\s+share',lines[i],re.I)
+                if not match: continue
+                prefix=lines[i][match.start():match.start(1)]
+                if re.search(r'fiscal\s+year|full.year|annual|adjusted|non.?GAAP|compared|last\s+year',prefix,re.I): continue
+                token=match[1].replace('$','').replace(',','').replace('−','-').strip()
+                value=Decimal('-'+token[1:-1] if token.startswith('(') else token)
+                supported |= len(eps)==len(dates) and value==eps[column]
+        if len(eps)!=len(dates) or not supported:
+            raise ValueError('GAAP quarter EPS does not reconcile to saved Step 6 evidence.')
+        records[QUARTER_IDS[2]]=record(QUARTER_IDS[2],eps[column],eps_line,current,'USD/share')
+        records[QUARTER_IDS[2]]['period_evidence'].extend(location(i) for i in eps_anchors if i!=eps_line)
+    except (ValueError,KeyError,IndexError,TypeError,InvalidOperation) as exc:
+        for item in records.values():
+            if item['kind']=='missing': item['quote']='Quarter evidence unavailable: '+str(exc)
+    return records

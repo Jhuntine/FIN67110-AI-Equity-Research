@@ -11,6 +11,7 @@ BASE_URL = 'https://genai.rcac.purdue.edu/api'
 CHAT_COMPLETIONS_ENDPOINT = BASE_URL + '/chat/completions'
 MODELS_ENDPOINT = BASE_URL + '/models'
 CONFIG_PATH = Path(__file__).resolve().with_name('purdue_genai.json')
+ROLE_OUTPUT_TOKENS = {'Financial Analyst':16384, 'Strategy Manager':16384}
 
 
 @dataclass(frozen=True)
@@ -68,11 +69,11 @@ def account_models(client):
     return sorted({row.id for row in listing.data if isinstance(getattr(row,'id',None),str)})
 
 
-def request_parameters(model, instructions, packet, schema):
+def request_parameters(model, instructions, packet, schema, *, role=None):
     config = settings()
     kwargs = {'model':model,'messages':[{'role':'system','content':instructions},
                                       {'role':'user','content':json.dumps(packet,ensure_ascii=False,separators=(',',':'))}],
-              'max_tokens':config.max_tokens,'stream':False}
+              'max_tokens':ROLE_OUTPUT_TOKENS.get(role,config.max_tokens),'stream':False}
     if config.backend == 'vllm':
         kwargs['response_format'] = {'type':'json_schema','json_schema':{
             'name':'node_output','schema':schema}}

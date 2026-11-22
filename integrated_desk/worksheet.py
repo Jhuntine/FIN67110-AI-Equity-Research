@@ -1,0 +1,81 @@
+"""Pipeline consumer: read saved team files only. No network, model, or SEC client."""
+import json
+from decimal import Decimal
+from pathlib import Path
+from .storage import put
+
+def compute(team,rules,spinoff):
+ team=Path(team);facts=json.loads((team/'facts.json').read_text());mode=facts.get('mode','annual')
+ result={'mode':mode,'period':facts['current_period'],'spinoff':'not applicable' if spinoff is None else spinoff,
+         'rules':rules,'inputs':{},'calculations':{},'unavailable':{},'sources':{}}
+ def take(name,concept):
+  row=facts.get('concepts',{}).get(concept,{}).get('current')
+  if row and row.get('unit')=='USD':
+   result['inputs'][name]=str(row['val']);result['sources'][name]={'file':'team/facts.json','tag':row['tag'],'accession':row['accn'],'start':row.get('start'),'end':row['end'],'unit':row['unit']}
+   return row
+  result['unavailable'][name]='No exact saved USD fact for the selected reporting period.'
+ net=take('after_tax_earnings','net_income');capex=take('capital_spending','capex')
+ if mode=='annual' and net and capex:
+  raw=json.loads((team/'companyfacts_raw.json').read_text()) if (team/'companyfacts_raw.json').exists() else {}
+  dep=None
+  for tag in ('Depreciation',):
+   rows=[r for r in raw.get('facts',{}).get('us-gaap',{}).get(tag,{}).get('units',{}).get('USD',[])
+         if r.get('accn')==net['accn'] and r.get('start')==net.get('start') and r.get('end')==net['end'] and r.get('form') in ('10-K','10-K/A')]
+   if len({r['val'] for r in rows})==1:
+    dep=rows[0];result['inputs']['depreciation']=str(dep['val']);result['sources']['depreciation']={'file':'team/companyfacts_raw.json','tag':'us-gaap:'+tag,'accession':dep['accn'],'start':dep['start'],'end':dep['end'],'unit':'USD'};break
+  if dep is None:result['unavailable']['depreciation']='No allowlisted depreciation fact with the same accession and exact annual period.'
+  if dep and Decimal(str(capex['val']))>=0:
+   a,b,c=[Decimal(str(r['val'])) for r in (net,dep,capex)];owner=a+b-c
+   result['calculations']['owner_cash_flow']={'value':str(owner),'unit':'USD','arithmetic':f'{a} + {b} - {c} = {owner}','inputs':['after_tax_earnings','depreciation','capital_spending']}
+   if owner>0:
+    for key in ('low','mid'):
+     rate=Decimal(rules[key+'_rate'])
+     if not 0<rate<1:raise ValueError('Worksheet capitalization rates must be between zero and one')
+     result['calculations'][key+'_cash_flow_capitalization']={'value':str(owner/rate),'unit':'USD','arithmetic':f'{owner} / {rate} = {owner/rate}','inputs':['owner_cash_flow',key+'_rate']}
+   else:result['unavailable']['value_cases']='Owner cash flow is not positive; no positive value case is established.'
+ else:result['unavailable']['owner_cash_flow']='Annual owner cash flow and value cases are unavailable in quarterly mode or when the matched annual operands are missing. No annualization.'
+ # Existing team output does not supply the full ownership, purchase, liquidity,
+ # and separation worksheet. Missing inputs stay missing; this consumer never
+ # fetches additional filings or treats a configured method input as a fact.
+ for name in ('insider_purchases','median_daily_dollar_volume','per_share_value','release_view'):
+  result['unavailable'][name]='Required reviewed inputs are not present in the saved team output.'
+ aux=json.loads((team/'verification_facts.json').read_text()) if (team/'verification_facts.json').exists() else {}
+ price=aux.get('user_price')
+ if price is not None:
+  value=Decimal(str(price))
+  if value.is_finite() and value>0:
+   result['inputs']['user_price_USD_per_share']=str(value);result['sources']['user_price_USD_per_share']={'kind':'user_input','file':'team/verification_facts.json','unit':'USD/share'}
+ else:result['unavailable']['market_close']='No saved closing price and trading date. A user-supplied price is not relabeled as a market close.'
+ result['limitations']='Saved-input worksheet only. Missing separation, ownership and liquidity evidence is not estimated. Cash-flow capitalization is not equity value or a recommendation.'
+ return result
+
+def render(data):
+ lines=['## Worksheet','',f"Reporting mode: {data['mode']}. Quarter and year-to-date amounts are not annual amounts.",'',
+        '### Spinoff worksheet','', 'not applicable' if data['spinoff']=='not applicable' else 'See the saved seeker skill output; values are carried unchanged.','',
+        '### Saved filing inputs','']
+ if isinstance(data['spinoff'],dict):
+  details=[]
+  for name in ('parent_name','parent_cik','distribution_ratio','record_date','distribution_date','shares_at_separation','insider_percent','equity_awards'):
+   fact=data['spinoff'].get('facts',{}).get(name);value=fact.get('value') if fact else None
+   details.append(f"- {name}: "+('unavailable' if value is None else str(value))+' [source: skill/seeker_output.txt; carried unchanged from saved seeker evidence]')
+  location=lines.index('### Saved filing inputs');lines[location:location]=details+['']
+ for name,value in data['inputs'].items():
+  s=data['sources'][name]
+  if s.get('kind')=='user_input':lines.append(f"- {name}: {value} {s['unit']} [source: {s['file']}; user input, not an SEC fact or market close]")
+  else:lines.append(f"- {name}: {value} {s['unit']} [source: {s['file']}; {s['tag']}; accession={s['accession']}; start={s.get('start')}; end={s['end']}]")
+ lines+=['','### Python calculations','']
+ for name,row in data['calculations'].items():lines.append(f"- {name}: {row['arithmetic']} {row['unit']}")
+ lines+=['','### Unavailable inputs','']+[f'- {name}: unavailable — {reason}' for name,reason in data['unavailable'].items()]
+ lines+=['',data['limitations']]
+ return '\n'.join(lines)+'\n'
+
+def run(saved_team_output):
+ saved_team_output=Path(saved_team_output).resolve()
+ if saved_team_output.name!='worksheet_input.json' or saved_team_output.parent.name!='team':raise ValueError('Worksheet requires the completed team pipeline output')
+ root=saved_team_output.parent.parent;join=json.loads(saved_team_output.read_text())
+ if join['facts']!='facts.json' or join['verified_report']!='verified_report.md':raise ValueError('Invalid team worksheet join')
+ if (root/'inputs/lab07/reviewed.md').exists():
+  from .reviewed import run
+  return run(root)
+ data=compute(root/'team',join['rules'],join['spinoff']);folder=root/'worksheet';folder.mkdir(exist_ok=True)
+ put(folder/'worksheet.json',data);(folder/'worksheet.md').write_text(render(data));return data

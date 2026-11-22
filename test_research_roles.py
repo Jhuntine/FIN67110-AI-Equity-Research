@@ -30,8 +30,14 @@ class FixtureDesk:
                   + ('Management expects product investment to support growth, subject to demand risks.\n' * 4)
                   + 'Item 7A. Market Risk\nOther text.')
         (folder / '10-K.txt').write_text(annual)
-        release = ('Quarter results\nThree months ended December\nTotal revenue was $120 million.\n'
-                   'Diluted earnings per share were $3.00.\nGAAP and non-GAAP measures differ.\n'
+        release = ('Quarter results\nCONSOLIDATED STATEMENTS OF INCOME\n'
+                   '(dollars in millions, except per share data)\n'
+                   '| Three Months Ended | Twelve Months Ended\n'
+                   '| December 31, 2025 | December 31, 2024 | December 31, 2025 | December 31, 2024\n'
+                   'Total revenue | 120 | 100 | 480 | 400\n'
+                   'NET INCOME PER COMMON SHARE:\nDiluted | 3.00 | 2.50 | 12.00 | 10.00\n'
+                   "Shares used in calculation (000's):\nDiluted | 40 | 40 | 40 | 40\n"
+                   'GAAP and non-GAAP measures differ.\n'
                    'Management expects distribution investment to support growth, subject to execution risk.')
         (folder / 'earnings_release_99_1.txt').write_text(release)
         equity_desk.save_json(folder / 'release_lines.json', equity_desk.release_lines(release))
@@ -66,6 +72,9 @@ class FakeCalls:
 
     def call(self, role, packet, schema, calculator=None):
         self.requests.append((role, deepcopy(packet)))
+        if 'repair_source_reference_rules' in packet['expected_output']:
+            from repair_context import expand_repair_packet
+            packet = expand_repair_packet(packet)
         if role == MANAGER and 'catalogue' in packet['context']:
             return {name: {'task': 'Perform your assigned analysis using only supplied context.',
                            'context': groups, 'expected_output': 'Return cited claims and limitations.'}
@@ -89,13 +98,21 @@ class FakeCalls:
             extra = calculator({'ratio': 'net_margin_pct', 'entity': 'subject', 'period': 'current'})
             return {'parts': [{'title': PARTS[2], 'claims': [{'text': 'Operating profitability is supported by the cited measure.',
                     'evidence': [{'source_id': source['source_id'], 'quote': source['quote']}],
-                    'calculation_ids': [source['source_id']]}]}],
+                    'calculation_ids': [source['source_id']]},quarter_claim(packet)]}],
                     'metric_ids': packet['expected_output']['required_metric_ids'] + [extra['source_id']]}
         assert role == ADVISOR
         assert set(packet['context']) == {'research_analyst', 'financial_analyst'}
         return {'thesis': 'The cited profitability supports the thesis, subject to demand risk.',
                 'recommendation': 'Hold', 'deciding_metric_id': 'ratio:subject:operating_margin_pct',
                 'rationale': 'The cited operating margin is the deciding measure; the evidence does not establish a price target.'}
+
+
+def quarter_claim(packet):
+    sources={r['source_id']:r for rows in packet['context'].values() for r in rows}
+    ids=packet['expected_output']['required_quarter_metric_ids']
+    return {'text':'The latest quarter and comparable prior-year quarter use the quoted durations and units. Revenue growth is calculated in Python; diluted EPS is GAAP as reported.',
+            'evidence':[{'source_id':key,'quote':sources[key]['quote']} for key in ids],
+            'calculation_ids':[key for key in ids if sources[key]['kind']=='ratio']}
 
 
 class RoleTests(unittest.TestCase):
@@ -159,7 +176,8 @@ class RoleTests(unittest.TestCase):
         source = next(s for s in bundle.context(['business'])['business'] if 'subscription' in s['quote'])
         self.assertEqual(source['quote'], (self.folder / '10-K.txt').read_text().splitlines()[source['line']-1])
         self.assertEqual(source['filing'], '0000000001-26-000001')
-        self.assertEqual(source['period_end'], '2025-12-31')
+        self.assertEqual(source['filing_period_end'], '2025-12-31')
+        self.assertIsNone(source['period_end']) # A whole line is not one numeric period.
         self.assertNotIn('context', source)
 
     def test_calculator_uses_only_registered_operands_and_keeps_arithmetic(self):

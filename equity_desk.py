@@ -45,11 +45,14 @@ def save_json(path, value):
 
 class SecClient:
     """All requests, including retries and redirects, carry the configured User-Agent."""
-    def __init__(self, user_agent):
+    def __init__(self, user_agent, reuse_from=None, ticker=None):
         self.session = requests.Session()
         self.session.headers.update({'User-Agent': user_agent, 'Accept-Encoding': 'gzip, deflate'})
         self.last_request = 0.0
         self.cache = {}
+        if reuse_from:
+            from sec_reuse import seed
+            seed(self, reuse_from, ticker)
 
     def get(self, url):
         if url in self.cache:
@@ -160,10 +163,10 @@ def has_item_202(text):
     return bool(re.search(r'\bItem\s*2\s*\.\s*02\b', text, re.I))
 
 
-def select_filings(client, cik, rows):
+def select_filings(client, cik, rows, mode='annual'):
     selected = {}
     # Primary annual and quarterly reports, not amendments.
-    for form in ('10-K', '10-Q', '8-K'):
+    for form in (('10-Q',) if mode=='quarterly' else ('10-K', '10-Q', '8-K')):
         for row in rows:
             if row['form'] != form:
                 continue
@@ -256,6 +259,14 @@ def number(value):
 
 
 def display_facts(facts):
+    if facts.get('mode')=='quarterly':
+        print('Quarterly mode: exact selected 10-Q accession and dates; no annualization.')
+        for period in facts['period_keys']:
+            print(period+': '+str(facts.get(period+'_period')))
+            for name,concept in facts['concepts'].items():
+                row=concept.get(period)
+                print(f"  {name}: "+(f"{number(row['val'])} {row['unit']}; {row['tag']}; start={row.get('start','instant')}; end={row['end']}; filing={row['accn']}" if row else 'unavailable'))
+        return
     print(f"Fiscal year: {facts['fiscal_year']}; current: {facts['current_period']['start']} to "
           f"{facts['current_period']['end']}; prior: "
           f"{facts['prior_period']['end'] if facts['prior_period'] else 'unavailable'}")
@@ -309,6 +320,9 @@ def calculate(facts, price=None):
     metric('price_to_earnings', [price, eps], f'{n(price)} / {n(eps)}', lambda: price / eps, eps, True)
     if price is None:
         results['price_to_earnings']['arithmetic'] = 'unavailable: supply --price in USD; uses fiscal-year diluted EPS'
+    if facts.get('mode')=='quarterly':
+        results['price_to_earnings']={'value':None,'arithmetic':'unavailable: quarterly EPS is not annual or trailing-twelve-month EPS; no annualization'}
+        results['return_on_average_equity_pct']={'value':None,'arithmetic':'unavailable: comparable prior-year equity is not beginning-of-quarter equity; no annualization'}
     return results
 
 
@@ -388,6 +402,9 @@ class Desk:
             save_json(self._folder / 'run.json', {'company': company, 'run_time': self.stamp,
                       'ticker': self.args.ticker, 'peers': self.args.peers, 'price_USD': self.args.price,
                       'step': self.args.step})
+            if getattr(self.args,'mode','annual')=='quarterly':
+                run=json.loads((self._folder/'run.json').read_text());run['mode']='quarterly';save_json(self._folder/'run.json',run)
+            if getattr(self.client,'reuse_log',None):save_json(self._folder/'sec_reuse.json',self.client.reuse_log)
         return self._folder
 
     def selections(self):
@@ -401,7 +418,7 @@ class Desk:
                 writer = csv.DictWriter(stream, fieldnames=fields, extrasaction='ignore')
                 writer.writeheader()
                 writer.writerows(self._rows)
-            self._selected = select_filings(self.client, cik, self._rows)
+            self._selected = select_filings(self.client, cik, self._rows,getattr(self.args,'mode','annual'))
             save_json(folder / 'selected_filings.json', self._selected)
         return self._selected
 
@@ -410,7 +427,11 @@ class Desk:
             cik = self.company()['cik']
             raw = self.client.json(f'{DATA}/api/xbrl/companyfacts/CIK{cik}.json')
             save_json(self.folder() / 'companyfacts_raw.json', raw)
-            self._facts = extract_facts(raw, cik)
+            if getattr(self.args,'mode','annual')=='quarterly':
+                from quarterly_mode import extract_quarterly_facts
+                filing=self.selections()['10-Q']
+                self._facts=extract_quarterly_facts(raw,cik,filing,self.client.get(filing['primary_url']).content)
+            else:self._facts = extract_facts(raw, cik)
             save_json(self.folder() / 'facts.json', self._facts)
         return self._facts
 
@@ -424,6 +445,10 @@ class Desk:
 
     def release(self):
         if self._release is None:
+            if getattr(self.args,'mode','annual')=='quarterly':
+                path=self.folder()/'10-Q.txt'
+                self._release=path.read_text() if path.exists() else self.download('10-Q',self.selections()['10-Q']['primary_url'])
+                return self._release
             url = self.selections()['8-K']['release_url']
             if not url:
                 raise ValueError('Latest Item 2.02 8-K has no Exhibit 99.1. No older release was substituted.')
@@ -449,7 +474,7 @@ class Desk:
             self.download(form, row['primary_url'])
             print(f'Saved {form} source and plain text.')
         self.release()
-        print('Saved Exhibit 99.1 source and plain text.')
+        print('Saved selected 10-Q source and plain text.' if getattr(self.args,'mode','annual')=='quarterly' else 'Saved Exhibit 99.1 source and plain text.')
 
     def step4(self):
         display_facts(self.facts())
@@ -461,12 +486,12 @@ class Desk:
 
     def step6(self):
         matches = release_lines(self.release())
-        print('Quarter revenue and diluted-EPS source lines, selected by rules, with adjacent context.')
+        print(('Selected 10-Q' if getattr(self.args,'mode','annual')=='quarterly' else 'Quarter')+' revenue and diluted-EPS source lines, selected by rules, with adjacent context.')
         print('Check the displayed period columns and GAAP/non-GAAP labels; no values are inferred.')
         for key, entries in matches.items():
             print(f'{key}:')
             if not entries:
-                print('  No matching line found. Review earnings_release_99_1.txt; no value was inferred.')
+                print('  No matching line found. Review '+('10-Q.txt' if getattr(self.args,'mode','annual')=='quarterly' else 'earnings_release_99_1.txt')+'; no value was inferred.')
             for entry in entries:
                 for label in entry['period_labels']:
                     print(f'    Period label: {label}')
@@ -484,7 +509,13 @@ class Desk:
                 company = resolve(self._mapping or self.client.json(f'{SEC}/files/company_tickers.json'), ticker)
                 print(f"Peer {company['ticker']} — {company['title']}")
                 raw = self.client.json(f"{DATA}/api/xbrl/companyfacts/CIK{company['cik']}.json")
-                facts = extract_facts(raw, company['cik'])
+                if getattr(self.args,'mode','annual')=='quarterly':
+                    from quarterly_mode import extract_quarterly_facts
+                    filing=select_filings(self.client,company['cik'],filing_history(self.client,company['cik']),'quarterly')['10-Q']
+                    html=self.client.get(filing['primary_url']).content
+                    facts=extract_quarterly_facts(raw,company['cik'],filing,html)
+                    self.download(f"peer_{company['cik']}_10-Q",filing['primary_url'])
+                else:facts = extract_facts(raw, company['cik'])
                 display_facts(facts)
                 margin = calculate(facts)['operating_margin_pct']
                 print(f"  operating_margin_pct: {margin['arithmetic']}")

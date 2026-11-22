@@ -14,6 +14,107 @@ This repository contains my coursework and AI-assisted equity research projects.
 ## Research
 Equity research, financial statements, earnings analysis, and AI coding agents.
 
+For a clean clone, follow [Lab 08 setup](LAB08_SETUP.md), including the complete dependency install and local credential setup.
+
+## Integrated desk and local Lab 05 page
+
+Run the fixed desk pipeline from this project folder:
+
+```bash
+.venv/bin/python -u -B desk.py TICKER
+.venv/bin/python -u -B desk.py screen
+.venv/bin/python -u -B desk.py --replay runs/live/SAVED_DESK_RUN
+```
+
+`desk.py` uses code, never a model, to run the seeker first for `screen`, select
+the first ranked ticker in that newly saved screen, run the agent team, and then
+launch the worksheet. A typed ticker uses the latest saved seeker registry; it
+does not start another market scan. `--registry PATH` selects an explicit saved
+registry. A ticker absent from that registry gets `not applicable` spinoff parts
+while the remaining parts run normally. An empty ranked screen has no ticker:
+the command saves `not applicable` and does not invent a research subject.
+
+The integrated command defaults to `--mode auto`: use annual mode if an original
+10-K exists, otherwise use quarterly mode. `--mode annual` and `--mode quarterly`
+remain available. The original `equity_desk.py` default remains annual. Optional
+`--price` is a user input, not a fetched closing price. For a screen, the default
+distribution start is the current date minus the configured window; older Form
+10 discovery still starts in 1994. `--start-date YYYY-MM-DD` and
+`--discovery-start YYYY-MM-DD` expose those choices. A market-wide screen can
+still take a long time. Incomplete candidate work stops this pipeline rather
+than being represented as a complete screen.
+
+One `runs/live/TICKER_<command-start-date-time>_<id>/` folder contains `seeker/`,
+`skill/`, `team/`, `worksheet/`, `sec_cache/` and the final report. A screen's
+temporary `SCREEN_...` folder is renamed after selection, preserving the command
+start time. An empty screen keeps `SCREEN_...`. Immutable SEC responses are
+checksum-validated and shared by all parts. A saved complete submission can
+also supply an exhibit without another download. Historical seeker caches are
+ingested before fetching a missing filing. `--reuse-sec-inputs PATH` imports
+the existing per-issuer SEC input format. No component creates a separate
+legacy output run outside this common folder.
+
+The Research Analyst receives `team/seeker_output.txt` as a saved skill file,
+with its hash and original line numbers. Its numeric claims must be literal
+excerpts; it cannot introduce a calculation from that file. The skill output is
+identified as skill output, not relabeled as an SEC filing.
+
+The **worksheet pipeline join** is `team/worksheet_input.json`. The completion
+adapter writes it only after passing team verification. The worksheet then
+reads this saved output plus `team/facts.json` and the saved raw facts. It never
+fetches a filing or calls a model. The project contained a reviewed worksheet
+Markdown file but no executable worksheet, business-output hook or Lab 05 page
+source; the new project-local adapters are `integrated_desk/worksheet.py`,
+`integrated_desk/hook.py` and `lab05_page.py`.
+
+`worksheet_rules.json` contains editable method inputs from that reviewed
+worksheet. Annual owner cash flow is net income plus explicitly supported
+depreciation minus capital spending, all matched to saved annual evidence.
+Quarterly amounts are never annualized. Missing depreciation, separation,
+ownership, price, liquidity or per-share valuation inputs remain unavailable.
+The adapter does not copy company-specific values or investment judgment from
+the reviewed example. This join is not a replacement for completing those
+missing worksheet inputs with reviewed evidence.
+
+The output hook checks every component-produced file at each part boundary,
+including failed parts' partial outputs, and checks the final report. It checks
+credentials, JSON integrity, completed team verification, worksheet arithmetic
+against saved inputs, and the exact final-report join. Hook-internal receipts
+live under `.desk_audit/`; they are not recursively passed back into the hook.
+`final_report.md` lists all read/cited filing accessions on its first line
+(including saved registry excerpts, distinguished in `filings_read.json`),
+followed by the team's verified report and then the worksheet. Each part and
+the hook print their elapsed seconds. Failure stops the command with the part
+name/error, preserving `status.json`, logs and the run folder.
+
+Offline replay verifies sealed input hashes, forbids network access, rechecks
+the team report using only identical completed cached semantic packets, reruns
+the deterministic worksheet, and rebuilds the join. It neither starts the
+seeker nor calls a model/tokenizer service. The command fails if the resulting
+final report is not byte-identical. Replay uses a new `runs/replay/` folder and
+does not overwrite the source run. `--team-run PATH` is an offline adoption
+option for an existing passing team run; its identity and cached verification
+must be reproducible before the worksheet starts.
+
+Start the project-local Lab 05 page:
+
+```bash
+.venv/bin/python -u -B lab05_page.py
+```
+
+Open `http://127.0.0.1:8080`. Its run button calls the same `desk.py` command with
+an argument array, and displays the final report when the command completes.
+`Open latest saved report` displays a sealed completed result without starting
+research. Use `--output runs/practice` to inspect practice runs. No keys are
+sent to the browser. This is a local page; no existing hosted Lab 05 source was
+available in the repository or connected Sites account.
+
+Run the integrated offline tests:
+
+```bash
+.venv/bin/python -B -m unittest -v test_integrated_desk
+```
+
 ## Lab 04: fixed CrewAI agent team
 
 Checkpoint 2 evidence is in [checkpoint_evidence/lab04_checkpoint2](checkpoint_evidence/lab04_checkpoint2/README.md).
@@ -38,6 +139,25 @@ The tickers and price are example inputs. No company is hardcoded in the Python
 implementation. Omit `--peers` or `--price` if not available. P/E is unavailable
 without a price. Peers accept commas or spaces. All runs include verification.
 There is no `--data-only`, `--step`, or skip-verification option in this CLI.
+
+For a quarterly practice run, add `--mode quarterly`. Annual mode remains the
+default. Quarterly mode selects the latest original 10-Q, uses its actual
+business-description note and Item 2 MD&A, and matches allowlisted XBRL facts
+to that accession and its exact non-dimensional start/end contexts. Quarter
+and year-to-date records are separate. Missing or ambiguous facts stay
+unavailable. Quarterly EPS is not used for annual P/E, and comparable prior-year
+equity is not used as beginning-of-quarter equity for ROE. No annualization is
+performed. The graph, two-call role limits and mandatory Verifier still apply.
+
+`--reuse-sec-inputs PATH` can reuse one issuer's saved `company.json`,
+`filings.json` and `companyfacts_raw.json`. Checksum-validated document responses
+can be supplied by `sec_cache_manifest.json` in that folder. The new run saves
+the reuse provenance in `sec_reuse.json`. Only missing SEC responses are fetched;
+existing input folders and failed runs are preserved.
+
+```bash
+.venv/bin/python -u -B equity_desk.py TICKER --mode quarterly --reuse-sec-inputs PATH
+```
 
 Set `API_KEY` and `SEC_USER_AGENT` in the existing `.env` beside `equity_desk.py`.
 The key authenticates only to Purdue GenAI Studio via the OpenAI-compatible Python
@@ -76,6 +196,35 @@ The Steps node runs seven actual CrewAI `BaseTool` objects in order:
    debt/equity, free cash flow, and annual-EPS P/E in Python.
 6. Locate quarter revenue and diluted-EPS lines and their nearby context.
 7. Fetch peer facts and operating margins using the same calculation.
+
+The Financial Analyst must select and cite four separate quarter metrics from
+saved Step 6 evidence: latest-quarter total revenue, comparable prior-year quarter
+total revenue, Python-calculated revenue growth, and GAAP diluted EPS. The report
+renders them in a quarter block with duration, dates, displayed units, original
+release lines and period/unit headers. Annual and YTD columns are not substitutes.
+Explicit week counts permit inclusive start dates calculated in Python and labeled
+as derived; otherwise an unstated start date remains unstated. Ambiguous tables,
+missing total revenue, or adjusted-only EPS remain unavailable and fail review.
+These records are saved in `quarterly_facts.json` and copied by verify-only.
+
+Peer P/E assertions require cited Python P/E results backed by saved prices and
+annual diluted EPS for both subject and peers. Unsupported assertions are saved
+in a withholding audit and removed before the Advisor receives the analyst output.
+Peer margins and EPS alone do not support a P/E comparison. This quarter-coverage
+change has only offline validation; existing reports and run results are unchanged.
+
+Line citations now distinguish `filing_period_end` from each numerical value's
+own period. The compiler binds original token offsets to table columns, keeping
+their year/date headings, explicit fiscal-calendar mapping and durations as
+`period_evidence`. Explicit filing-text dates and separately dated comparison
+clauses can also establish a period. A filing's current year is never a fallback.
+Repeated values without a unique location, relative or conflicting headings,
+and year-only quarters without explicit end dates remain unsupported.
+
+The Verifier independently rebuilds periods from the saved filing text. A wrong
+declared period or duration still fails, as does a prose claim that contradicts
+the source period. This binding change is offline-tested only and does not
+rewrite earlier reports or marks.
 
 Step 4 chooses among the four supported US-GAAP USD revenue tags by newest
 annual period end, then by candidate order to break ties. Annual duration facts
@@ -170,6 +319,13 @@ To verify a saved run, replace the path below with that run's actual folder:
 .venv/bin/python equity_desk.py --verify-only "/absolute/path/to/research_data/SAVED_RUN_FOLDER"
 ```
 
+To check a revised Markdown draft against the same saved evidence, add
+`--report PATH_TO_REVISED_REPORT.md`. Verify-only copies that draft into a new
+run folder, preserves the source run and performs all code and semantic checks.
+It does not fetch SEC data or run the analysts or Manager. Semantic packets
+retain the actual visible claim wording, including units beside each token;
+that context is read from the report, not trusted from hidden annotations.
+
 This uses a separate one-node `VerificationFlow`. It copies only the report,
 saved filing texts and facts into another unique run folder. It runs no data
 tools or analyst/Manager calls and leaves the source run unchanged.
@@ -177,7 +333,7 @@ tools or analyst/Manager calls and leaves the source run unchanged.
 ## Validation
 
 ```bash
-.venv/bin/python -m unittest -v test_equity_desk.py test_research_roles.py test_desk_verifier.py test_desk_flow.py test_live_failures.py test_purdue_api.py test_verifier_evidence.py
+.venv/bin/python -m unittest -v test_equity_desk.py test_research_roles.py test_desk_verifier.py test_desk_flow.py test_live_failures.py test_purdue_api.py test_verifier_evidence.py test_verifier_batches.py test_quarterly_evidence.py test_period_binding.py test_fa_output_tokens.py
 .venv/bin/python -m pip check
 ```
 
@@ -208,8 +364,14 @@ alternate provider.
 
 Purdue uses `response_format.json_schema` for the configured vLLM model. The adapter
 also supports the documented Ollama `format` field via `extra_body` if configuration
-is explicitly changed to an available Ollama model/backend. The output limit is
-`max_tokens=8192`, not Responses' `max_output_tokens`; the short check uses 256.
+is explicitly changed to an available Ollama model/backend. Requests use
+`max_tokens`: the Financial Analyst gets 16,384 tokens on both its initial and
+repair calls; other roles keep the configured 8,192-token allowance, and the
+short check uses 256. The selected allowance is included in the context budget
+before any request is sent. Input, schema overhead, output allowance and the
+2,048-token safety margin must fit the deployed model window. Over-budget
+requests are blocked. Role limits and strict completion checks are unchanged;
+`finish_reason=length` is rejected even if the returned JSON happens to parse.
 Requests use `stream=false` and no remote tools. The final answer is read from
 `choices[0].message.content`, not reasoning fields or `output_text`. Local JSON
 Schema validation still enforces the same role contracts. Empty/null, truncated,
@@ -275,3 +437,45 @@ A transport repair does not repair a failed analyst report. Check the saved
 Manager review and actual sections before using verify-only as a recovery step.
 Verify-only audits numbers; it cannot regenerate missing research sections or
 turn failed Manager findings into a complete equity-research report.
+
+### Carry a reviewed Lab 07 worksheet
+
+The existing desk command accepts `--worksheet-source SAVED_EVIDENCE_FOLDER`
+and `--reviewed-worksheet REVIEWED_MARKDOWN` together. It copies only the
+worksheet's declared filing texts, saved facts, method, price-reader inputs and
+prior hook note into `inputs/lab07/`. The ticker must match. The Team → Worksheet
+→ Final order is unchanged. The worksheet is carried byte for byte, including
+its reviewed judgment, instead of regenerating it or using the generic
+worksheet. This option does not treat historical Form 10 figures as current
+quarterly facts.
+
+The saved Lab 07 hook is now kept as `integrated_desk/lab07_hook.py`. It checks
+visible numeric claims against the saved source lines, method, price data and
+arithmetic. The desk hook also checks the immutable evidence and the exact
+worksheet and final-report joins. This does not add a new semantic review of
+previously reviewed prose. Filing references from the worksheet are merged
+into the final report's first-line filing list. Offline replay retains this
+worksheet and its evidence without reading the original external folder.
+
+```bash
+.venv/bin/python -B -m unittest -v test_reviewed_worksheet test_integrated_desk
+```
+
+### Screen a saved seeker registry
+
+```bash
+.venv/bin/python -u -B desk.py screen --registry PATH_TO_REGISTRY_JSON
+```
+
+With `--registry`, the Seeker node re-scores only saved inputs, using the saved
+registry's as-of date, current factor settings, and a default lookback of the
+configured window length. `--start-date` overrides that lookback. No SEC scan
+or price refresh runs in this node. Original warnings and missing evidence
+remain visible. `seeker/registry.json` is the unchanged snapshot;
+`seeker/report.md` is the generated screen. Large groups are preserved in
+`seeker/*.jsonl`; `screen.json` contains ranked rows plus group counts and file
+references. Python selects the first ranked row and then runs the existing
+Team → Worksheet → Final pipeline. Those later nodes keep their normal data
+and model requirements. If there is no ranked ticker, they are not started;
+the command prints `Spinoff parts: not applicable` and `Run status: empty_screen`.
+Without `--registry`, `desk.py screen` keeps its existing live-seeker behavior.

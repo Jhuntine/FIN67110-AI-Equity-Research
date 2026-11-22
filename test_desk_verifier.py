@@ -116,7 +116,7 @@ class VerifierTests(unittest.TestCase):
         facts['concepts']['diluted_eps']['current']['val']=20.76
         save_json(self.folder/'facts.json',facts)
         real='Diluted | $ | 20.76 | | | $ | 18.21 | | | $ | 16.56 |'
-        (self.folder/'10-K.txt').write_text('\n'*614+real+'\n')
+        (self.folder/'10-K.txt').write_text('\n'*593+'Years Ended\n| December 31, 2025 | December 31, 2024 | December 31, 2023\n'+'\n'*19+real+'\n')
         citation={**source('EarningsPerShareDiluted'),'unit':'USD/shares',
                   'document':'10-K','line':615,'quote':'Diluted | $ | 21.76'}
         self.report([atom('21.76',citation=citation,definition='Annual diluted EPS, USD per share')])

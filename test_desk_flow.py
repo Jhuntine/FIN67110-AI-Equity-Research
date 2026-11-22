@@ -14,7 +14,7 @@ from desk_verifier import report_numbers
 from equity_desk import save_json
 from research_roles import RESEARCH, FINANCIAL, ADVISOR, MANAGER, PARTS
 from team_runtime import SingleCalls, unique_folder
-from test_research_roles import FixtureDesk
+from test_research_roles import FixtureDesk,quarter_claim
 
 
 class ToolDesk(FixtureDesk):
@@ -67,7 +67,7 @@ class Provider:
             source=next(s for s in packet['context']['ratios'] if s['source_id']=='ratio:subject:operating_margin_pct')
             return Response({'parts':[{'title':PARTS[2],'claims':[{'text':'The cited operating margin supports the profitability analysis.',
                 'evidence':[{'source_id':source['source_id'],'quote':source['quote']}],
-                'calculation_ids':[source['source_id']]}]}],'metric_ids':packet['expected_output']['required_metric_ids']})
+                'calculation_ids':[source['source_id']]},quarter_claim(packet)]}],'metric_ids':packet['expected_output']['required_metric_ids']})
         self.assert_context(packet,{'research_analyst','financial_analyst'})
         return Response({'thesis':'The cited business model and profitability support the thesis, subject to execution risk.',
             'recommendation':'Hold','deciding_metric_id':'ratio:subject:operating_margin_pct',

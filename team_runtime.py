@@ -9,7 +9,6 @@ import json
 from pathlib import Path
 import re
 import sys
-from types import SimpleNamespace
 from uuid import uuid4
 
 from jsonschema import validate
@@ -18,8 +17,10 @@ from crewai.tools import BaseTool
 
 from equity_desk import ROOT, STEPS, save_json
 from research_roles import (ADVISOR, FINANCIAL, MANAGER, RESEARCH, PARTS, OWNERS,
-                            CATALOGUE, EXTRA_RATIOS, SourceBundle, StrategyManager, check_claim)
+                            CATALOGUE, EXTRA_RATIOS, SourceBundle, StrategyManager, check_claim, peer_pe_supported)
 from desk_verifier import NUMBER, arithmetic, dec, marker, numeric, source_label
+from period_binding import PeriodResolver,quote_token_span,token_amount
+from quote_matching import quote_matches
 
 from purdue_api import settings as provider_settings, client_for, check_client_origin, request_parameters, request_budget
 
@@ -110,7 +111,7 @@ class SingleCalls:
               'provider':'Purdue GenAI Studio','model':self.model,'backend':provider_settings().backend})
         response,stage = None,'context_budget'
         try:
-            body=request_parameters(self.model,instructions,packet,schema)
+            body=request_parameters(self.model,instructions,packet,schema,role=role)
             budget=request_budget(body)
             audit(self.folder,name+'_budget',budget)
             if not budget['fits']:
@@ -173,12 +174,17 @@ class DataStepTool(BaseTool):
                 getattr(self.desk, f'step{self.step}')()
             except Exception as exc:
                 error = f'{type(exc).__name__}: {exc}'
-        return {'step':self.step, 'name':STEPS[self.step-1], 'error':error, 'stdout':capture.getvalue()}
+        return {'step':self.step, 'name':self.description, 'error':error, 'stdout':capture.getvalue()}
 
 
 def tools_for(desk):
+    descriptions=list(STEPS)
+    if getattr(desk.args,'mode','annual')=='quarterly':
+        descriptions[1]='Select latest original 10-Q; read Accepted time'
+        descriptions[3]='Selected 10-Q quarter and year-to-date facts, kept separate'
+        descriptions[5]='Quarter revenue and diluted EPS from selected 10-Q'
     return [DataStepTool(name=f'step_{i}', description=description, desk=desk, step=i)
-            for i, description in enumerate(STEPS, 1)]
+            for i, description in enumerate(descriptions, 1)]
 
 
 def prepare_bundle(desk, errors):
@@ -190,16 +196,27 @@ def prepare_bundle(desk, errors):
                 for ratio in EXTRA_RATIOS:
                     bundle.calculator({'ratio':ratio,'entity':entity,'period':period})
         documents = {form: row['accessionNumber'] for form,row in desk.selections().items()}
-        documents['earnings_release_99_1'] = desk.selections()['8-K']['accessionNumber']
+        if '8-K' in desk.selections():documents['earnings_release_99_1'] = desk.selections()['8-K']['accessionNumber']
         documents.update({row['document']:row['filing'] for row in bundle.additional_documents})
+        skill=getattr(desk.args,'skill_output',None)
+        if skill:
+            import hashlib,shutil
+            source=Path(skill);target=desk.folder()/'seeker_output.txt'
+            if source.resolve()!=target.resolve():shutil.copyfile(source,target)
+            bundle.groups['skill']=[]
+            bundle.skill_file={'path':target.name,'sha256':hashlib.sha256(target.read_bytes()).hexdigest(),
+                               'policy':'Read these saved output lines only. Quote literally; never recompute or derive a number.'}
+            for index,line in enumerate(target.read_text().splitlines(),1):
+                bundle.add('skill',{'source_id':f'skill:spinoff:L{index}','kind':'line','source_class':'skill-output',
+                    'document':'seeker_output','line':index,'quote':line,'filing':'skill:spinoff'})
+            documents['seeker_output']='skill:spinoff'
         save_json(desk.folder() / 'verification_facts.json', {'user_price':desk.args.price,
                   'documents':documents, 'definitions':{key:row for key,row in bundle.sources.items() if row['kind']=='definition'}})
         save_json(desk.folder() / 'role_sources.json', bundle.sources)
         return bundle
     except Exception as exc:
         errors.append('Source preparation: ' + type(exc).__name__ + ': ' + str(exc))
-        return SimpleNamespace(sources={}, groups={g:[] for ids in CATALOGUE.values() for g in ids},
-             entities={},required_metrics=[],additional_documents=[],context=lambda ids:{g:[] for g in ids})
+        return SourceBundle.unavailable(desk)
 
 
 class Coordinator(StrategyManager):
@@ -210,6 +227,7 @@ class Coordinator(StrategyManager):
         self.plan = {role:{'task':'Perform the assigned '+role+' analysis from these sources only.',
                      'context':groups,'expected_output':'Return grounded claims, source quotes, period and definition distinctions.'}
                      for role,groups in CATALOGUE.items()}
+        if getattr(bundle,'skill_file',None):self.plan[RESEARCH]['context']=[*self.plan[RESEARCH]['context'],'skill']
 
     def visit(self, role, titles=None, feedback=None):
         previous=deepcopy(self.outputs.get(role))
@@ -278,7 +296,12 @@ class ReportCompiler:
     def __init__(self, coordinator):
         self.coordinator = coordinator
         self.bundle = coordinator.bundle
+        self.quarterly=getattr(self.bundle,'entities',{}).get('subject',{}).get('mode')=='quarterly'
         self.next_id = 0
+        desk=getattr(self.bundle,'desk',None)
+        texts=({p.stem:p.read_text(encoding='utf-8') for p in desk.folder().glob('*.txt')}
+               if desk is not None else {})
+        self.periods=PeriodResolver(texts)
 
     def source(self, record, definition=''):
         kind = record.get('kind')
@@ -286,9 +309,11 @@ class ReportCompiler:
             return {'kind':'tag','entity':record['source_id'].split(':')[1], 'tag':record['tag'],
                     'period_start':record.get('period_start'),'period_end':record['period_end'],
                     'filing':record['filing'],'unit':record['unit']}
-        if kind == 'line':
+        if kind in {'line','quarter_fact'}:
             return {'kind':'line','document':record['document'],'line':record['line'],'quote':record['quote'],
-                    'filing':record['filing'],'period_end':record.get('period_end'), 'definition':definition}
+                    'filing':record['filing'],'period_end':record.get('period_end') if kind=='quarter_fact' else None,
+                    'filing_period_end':record.get('filing_period_end',record.get('period_end')), 'definition':definition,
+                    **{key:deepcopy(record[key]) for key in ('period_start','duration','start_basis','unit','column','period_evidence','basis') if key in record}}
         if kind == 'price': return {'kind':'input'}
         return {'kind':'none'}
 
@@ -299,23 +324,48 @@ class ReportCompiler:
                  'display':display,'source':source,'claim':claim,'definition':definition}
         return display + marker(entry)
 
-    def prose(self, text, records, claim=None):
+    def prose(self, text, records, claim=None,source_quote=False):
         # Only the compiler may create executable report annotation/thesis markers.
         text = text.replace('<!--','&lt;!--').replace('-->','--&gt;')
+        statement=text if source_quote else claim or text
         def replace(match):
             value = dec(match.group())
+            candidates=[]
             for record in records:
-                if record['kind']=='line' and value in [dec(m.group()) for m in NUMBER.finditer(record['quote'])]:
-                    return self.atom(value, self.source(record, claim or text), claim or text, match.group(), claim or text)
+                if record['kind']=='line' and value in [token_amount(m,record['quote']) for m in NUMBER.finditer(record['quote'])]:
+                    original=self.periods.line(record['document'],record['line'])
+                    span=quote_token_span(original,text,*match.span()) if source_quote else None
+                    binding=self.periods.bind(record['document'],record['line'],value,span=span)
+                    candidates.append((record,binding))
+            resolved=[c for c in candidates if c[1]['status']=='resolved']
+            candidates=resolved or candidates
+            unique={(r['document'],r['line']) for r,b in candidates}
+            if len(unique)==1:
+                record,binding=candidates[0];source=self.source(record,statement)
+                source['period_binding']={k:v for k,v in binding.items() if k!='evidence'}
+                source['period_binding']['origin']='quote' if source_quote else 'prose'
+                if not source_quote:source['claim_span']=list(match.span())
+                source['period_start']=binding.get('period_start');source['period_end']=binding.get('period_end')
+                if binding.get('period_start'):
+                    source['start_basis']='Derived inclusively from the stated week duration and end date.'
+                for key in ('duration','column','number_span','unit'):
+                    if key in binding:source[key]=binding[key]
+                source['period_evidence']=[{'kind':'line','document':record['document'],'line':i,
+                    'quote':self.periods.line(record['document'],i),'filing':record['filing']} for i in binding.get('evidence',[])]
+                return self.atom(value, source, statement, match.group(), statement)
+            for record in records:
                 if record['kind'] in {'fact','price'} and record.get('value') is not None and value==dec(record['value']):
-                    return self.atom(value, self.source(record), claim or text, match.group(), claim or text)
-            return self.atom(value, {'kind':'none'}, claim or text, match.group(), claim or text)
+                    return self.atom(value, self.source(record), statement, match.group(), statement)
+            return self.atom(value, {'kind':'none'}, statement, match.group(), statement)
         return NUMBER.sub(replace, text)
 
     def ratio(self, record):
         name = record['source_id'].split(':')[2]
+        if record.get('value') is None:
+            return record.get('quote',name+': unavailable; required saved inputs or a valid period definition are missing.')
         rows = list(record.get('inputs',[]))
         definitions = {
+            'quarter_revenue_growth_pct':('(a / b - 1) * 100','GAAP total revenue growth versus the comparable prior-year quarter, not annual or sequential-quarter growth; current divided by prior quarter revenue minus one, in percent. Inputs retain their stated durations, dates and displayed monetary scale.'),
             'revenue_growth_pct':('(a / b - 1) * 100','Annual revenue growth: current divided by prior revenue, minus one, in percent.'),
             'operating_margin_pct':('a / b * 100','GAAP operating income divided by total revenue for the same annual period, in percent.'),
             'return_on_average_equity_pct':('a / ((b + c) / 2) * 100','Annual net income divided by average beginning/end stockholders equity, in percent.'),
@@ -327,6 +377,9 @@ class ReportCompiler:
             'capex_to_revenue_pct':('a / b * 100','Annual cash payments for property, plant and equipment divided by revenue, in percent.'),
         }
         expression, definition = definitions[name]
+        if self.quarterly:
+            definition=definition.replace('Annual revenue growth','Comparable prior-year quarter revenue growth').replace('Annual GAAP','Quarterly GAAP').replace('Annual operating','Quarterly operating').replace('Annual cash','Quarterly cash').replace('same annual period','same exact quarter').replace('year-end','period-end')
+            definition+=' Quarterly mode; no annualization; inputs must retain their own exact periods and selected 10-Q accession.'
         if name=='debt_to_equity' and rows and rows[0].get('tag')=='us-gaap:LongTermDebt':
             rows = [rows[0], rows[2]]
             expression,definition = 'a / b','Total long-term debt already including current maturities, divided by year-end equity; no double counting.'
@@ -351,21 +404,35 @@ class ReportCompiler:
                  'inputs':inputs,'decimal_places':6,'definition':definition,'claim':name}
         # The exact selected tags and periods make alternative accounting definitions explicit.
         details = ' | '.join(source_label(row['source']) for row in inputs)
-        return name + ': ' + display + marker(entry) + '\nDefinition: ' + definition + ' [source: ' + details.replace(']','') + ']'
+        return name + ': ' + display + marker(entry) + (' percent' if name=='quarter_revenue_growth_pct' else '') + '\nDefinition: ' + definition + ' [source: ' + details.replace(']','') + ']'
 
     def metric(self, record):
         if record['kind']=='ratio': return self.ratio(record)
+        if record['kind']=='quarter_fact':
+            label=('Latest-quarter GAAP diluted EPS' if ':diluted_eps:' in record['source_id'] else
+                   'Comparable prior-year quarter total revenue' if record['source_id'].endswith(':prior') else
+                   'Latest-quarter total revenue')
+            source=self.source(record,record.get('basis',''))
+            return label+': '+self.atom(record['value'],source,label,definition=record.get('basis',''))+' '+record['unit']+' [source: '+source_label(source)+']'
         if record.get('value') is None:
+            if record['source_id'] in self.bundle.required_quarter_metrics: return record['quote']
             return record['source_id'].split(':')[-2] + ': unavailable.'
         source = self.source(record)
-        return record['source_id'].split(':')[-2] + ': ' + self.atom(record['value'], source, record['source_id']) + ' [source: ' + source_label(source) + ']'
+        label={'us-gaap:LongTermDebtNoncurrent':'Noncurrent long-term debt (excluding current maturities)',
+               'us-gaap:LongTermDebtCurrent':'Current portion of long-term debt',
+               'us-gaap:LongTermDebtMaturitiesRepaymentsOfPrincipalInNextTwelveMonths':'Current portion of long-term debt'}.get(record.get('tag'),record['source_id'].split(':')[-2])
+        if self.quarterly and record['kind']=='fact':
+            period=record['source_id'].split(':')[-1]
+            label+=' ('+{'current':'current quarter / period end','prior':'prior-year quarter / period end',
+                         'ytd_current':'current year-to-date / period end','ytd_prior':'prior year-to-date / period end'}.get(period,period)+')'
+        return label + ': ' + self.atom(record['value'], source, label,definition=record.get('quote','')) + ' [source: ' + source_label(source) + ']'
 
     def compile(self, findings):
         c = self.coordinator
         try:
             selected = c.desk.selections()
             filings = {f"{form} {row['accessionNumber']}" for form,row in selected.items()}
-            filings.add('Exhibit 99.1 '+selected['8-K']['accessionNumber'])
+            if '8-K' in selected:filings.add('Exhibit 99.1 '+selected['8-K']['accessionNumber'])
         except Exception:
             filings = {'unavailable — see node errors'}
         for row in self.bundle.sources.values():
@@ -397,24 +464,35 @@ class ReportCompiler:
                 else: lines += ['Deciding number: unavailable.','']
                 lines += [self.prose(output.get('rationale',''),[]),'']
                 continue
+            quarter_ids=set(self.bundle.required_quarter_metrics) if role==FINANCIAL else set()
+            if role==FINANCIAL:
+                lines += ['### '+('Selected 10-Q quarter results (year-to-date amounts are separate)' if getattr(c.desk.args,'mode','annual')=='quarterly' else 'Latest-quarter results (separate from annual statements)'),'']
+                for key in self.bundle.required_quarter_metrics:
+                    record=output.get('metrics',{}).get(key)
+                    lines += ['- '+self.metric(record) if record else '- Required quarterly metric omitted by the Financial Analyst; review required.','']
             for part in output.get('parts',[]):
                 if part.get('title')!=title: continue
                 for claim in part.get('claims',[]):
+                    if role==FINANCIAL and not peer_pe_supported(claim,self.bundle.sources):
+                        lines += ['Unsupported peer P/E comparison withheld: saved peer P/E evidence is unavailable.','']
+                        continue
                     records = [self.bundle.sources[e['source_id']] for e in claim.get('evidence',[]) if e.get('source_id') in self.bundle.sources]
                     lines += [self.prose(claim.get('text',''),records),'']
                     for citation in claim.get('evidence',[]):
                         record = self.bundle.sources.get(citation.get('source_id'))
                         if not record: continue
+                        if record['source_id'] in quarter_ids: continue # Already rendered canonically above.
                         quote = citation.get('quote','')
                         if record['kind'] in {'fact','price','ratio','missing'}:
                             lines += ['Evidence: '+self.metric(record),'']
                             continue
                         # A model quote must occur in its claimed line. Otherwise the Verifier sees it as uncited.
-                        trusted = [record] if quote and quote in record.get('quote','') else []
-                        lines += ['> '+self.prose(quote,trusted,claim.get('text',''))+' [source: '+source_label(self.source(record))+']','']
+                        trusted = [record] if quote_matches(quote,record.get('quote','')) else []
+                        lines += ['> '+self.prose(quote,trusted,claim.get('text',''),source_quote=True)+' [source: '+source_label(self.source(record))+']','']
             if role==FINANCIAL:
                 lines += ['### Statement facts and calculator arithmetic','']
                 for record in output.get('metrics',{}).values():
+                    if record['source_id'] in quarter_ids: continue
                     lines += ['- '+self.metric(record),'']
         path = c.desk.folder()/'report.md'
         with path.open('x',encoding='utf-8') as stream: stream.write('\n'.join(lines)+'\n')
