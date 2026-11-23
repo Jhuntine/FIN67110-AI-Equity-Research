@@ -5,6 +5,12 @@ Purdue University - Fall 2026
 
 This repository contains my coursework and AI-assisted equity research projects.
 
+## We own
+
+Our team owns the spin-off screen's market-cap sensitivity check.
+
+The seeker runs in screen mode, the worksheet reads the saved team output through a pipeline join, and the hook checks each stage's output.
+
 ## Tools
 - Python
 - OpenAI Codex CLI
