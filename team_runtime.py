@@ -115,16 +115,46 @@ class SingleCalls:
             budget=request_budget(body)
             if role==RESEARCH and not budget['fits']:
                 from research_context import select_research_packet
+                from source_table_context import (
+                    pack_dense_tables, pack_source_tables, unpack_source_tables,
+                )
+
                 audit(self.folder,name+'_full_input',input_record)
                 audit(self.folder,name+'_full_budget',budget)
-                def budget_for(candidate):
-                    return request_budget(request_parameters(self.model,instructions,candidate,schema,role=role))
-                packet,selection=select_research_packet(packet,budget_for)
-                audit(self.folder,name+'_excerpt_selection',selection)
-                input_record={**input_record,'packet':packet,'full_input_artifact':name+'_full_input.json',
-                              'selection_artifact':name+'_excerpt_selection.json'}
-                body=request_parameters(self.model,instructions,packet,schema,role=role)
-                budget=request_budget(body)
+
+                def build_request(candidate):
+                    return request_parameters(self.model,instructions,candidate,schema,role=role)
+
+                original_packet = packet
+                encoding = 'positional'
+                for encoding, pack in (('named', pack_source_tables), ('positional', pack_dense_tables)):
+                    packet = pack(original_packet)
+                    body = build_request(packet)
+                    budget = request_budget(body)
+                    audit(self.folder, f'{name}_table_{encoding}_budget', budget)
+                    if budget['fits']:
+                        break
+
+                selection_artifact = None
+                preserved_packet = original_packet
+                if not budget['fits']:
+                    preserved_packet, selection = select_research_packet(
+                        original_packet,
+                        lambda candidate: request_budget(build_request(pack_dense_tables(candidate))),
+                    )
+                    packet = pack_dense_tables(preserved_packet)
+                    body = build_request(packet)
+                    budget = request_budget(body)
+                    selection_artifact = name+'_excerpt_selection.json'
+                    audit(self.folder,name+'_excerpt_selection',selection)
+
+                if (json.dumps(unpack_source_tables(packet), sort_keys=True)
+                        != json.dumps(preserved_packet, sort_keys=True)):
+                    raise ValueError('Research source table round trip changed the request; request remains blocked.')
+                input_record = {**input_record, 'packet': packet, 'source_table_encoding': encoding,
+                                'full_input_artifact': name+'_full_input.json'}
+                if selection_artifact:
+                    input_record['selection_artifact'] = selection_artifact
             audit(self.folder,name+'_input',input_record)
             audit(self.folder,name+'_budget',budget)
             if not budget['fits']:

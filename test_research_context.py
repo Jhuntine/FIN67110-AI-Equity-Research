@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 from research_context import select_research_packet
+from source_table_context import unpack_source_tables
 from purdue_api import request_parameters,request_budget,settings
 from team_runtime import SingleCalls
 
@@ -40,11 +41,11 @@ class ResearchContextTests(unittest.TestCase):
   d=self.requests()[0]
   with self.assertRaisesRegex(ValueError,'request remains blocked'):
    select_research_packet(d['packet'],lambda q:{'fits':False,'requested_output_tokens':8192,'safety_margin_tokens':2048,'context_window':65536})
- def test_real_adapter_sends_only_selected_packet_and_two_calls_stay_two(self):
+ def test_real_adapter_preserves_saved_initial_and_repair_packets(self):
   calls=[]
   def complete(**body):
    packet=json.loads(body['messages'][1]['content']);calls.append(packet)
-   row=next(r for r in packet['context']['business'] if r['quote'].strip())
+   row=next(r for r in unpack_source_tables(packet)['context']['business'] if r['quote'].strip())
    output={'parts':[{'title':t,'claims':[{'text':'Evidence from the saved filing.','evidence':[{'source_id':row['source_id'],'quote':row['quote']}],'calculation_ids':[]}]} for t in packet['expected_output']['parts']],'metric_ids':[]}
    choice=SimpleNamespace(finish_reason='stop',message=SimpleNamespace(content=json.dumps(output),refusal=None))
    return SimpleNamespace(id='offline-fixture',choices=[choice],model_dump=lambda **kw:{'id':'offline-fixture','choices':[{'finish_reason':'stop','message':{'content':json.dumps(output)}}]})
@@ -56,6 +57,8 @@ class ResearchContextTests(unittest.TestCase):
     packet=json.loads((Path(temp)/'nodes'/f'research_analyst_{i}_input.json').read_text())['packet'];self.assertEqual(calls[-1],packet)
     self.assertTrue(json.loads((Path(temp)/'nodes'/f'research_analyst_{i}_budget.json').read_text())['fits'])
     self.assertTrue((Path(temp)/'nodes'/f'research_analyst_{i}_full_input.json').exists())
+    self.assertEqual(unpack_source_tables(packet),d['packet'])
+    self.assertFalse((Path(temp)/'nodes'/f'research_analyst_{i}_excerpt_selection.json').exists())
    self.assertEqual(len(calls),2)
    with self.assertRaisesRegex(RuntimeError,'Role call bound exceeded'):adapter.call('Research Analyst',{}, {})
    self.assertEqual(len(calls),2)
@@ -71,6 +74,36 @@ class ResearchContextTests(unittest.TestCase):
    adapter=SingleCalls('placeholder',Path(temp),client=client)
    adapter.call('Research Analyst',packet,schema)
    self.assertEqual(sent,[packet]);self.assertFalse(list((Path(temp)/'nodes').glob('*excerpt*')))
+ def test_adapter_checks_positional_then_excerpt_budget_in_order(self):
+  d=self.requests()[0]
+  original=d['packet']
+  sent=[]
+  def complete(**body):
+   sent.append(json.loads(body['messages'][1]['content']))
+   output={'parts':[], 'metric_ids':[]}
+   return SimpleNamespace(id='fixture',choices=[SimpleNamespace(
+    finish_reason='stop',message=SimpleNamespace(content=json.dumps(output),refusal=None))])
+  client=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=complete)))
+  schema={'type':'object'}
+  for limit,expects_excerpt in [(42000,False),(22000,True)]:
+   def budget(body):
+    measured=request_budget(body)
+    return {**measured,'fits':measured['estimated_input_tokens']<=limit}
+   with self.subTest(limit=limit),tempfile.TemporaryDirectory() as temp,patch('team_runtime.request_budget',side_effect=budget):
+    adapter=SingleCalls('placeholder',Path(temp),client=client)
+    adapter.call('Research Analyst',original,schema)
+    nodes=Path(temp)/'nodes'
+    self.assertFalse(json.loads((nodes/'research_analyst_1_table_named_budget.json').read_text())['fits'])
+    self.assertEqual((nodes/'research_analyst_1_excerpt_selection.json').exists(),expects_excerpt)
+    restored=unpack_source_tables(sent[-1])
+    self.assertEqual(restored['context']['release'],original['context']['release'])
+    self.assertEqual(restored['context']['skill'],original['context']['skill'])
+    if expects_excerpt:
+     self.assertLess(len(restored['context']['business']),len(original['context']['business']))
+     self.assertIn('filing_excerpt_policy',restored['expected_output'])
+    else:
+     self.assertEqual(restored,original)
+  self.assertEqual(len(sent),2)
  def test_adapter_keeps_guard_when_protected_content_exceeds_limit(self):
   client=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kwargs:self.fail('Blocked request reached provider'))))
   with tempfile.TemporaryDirectory() as temp,patch('team_runtime.request_budget',return_value={'fits':False,'estimated_input_tokens':100000,'requested_output_tokens':8192,'safety_margin_tokens':2048,'context_window':65536}):
