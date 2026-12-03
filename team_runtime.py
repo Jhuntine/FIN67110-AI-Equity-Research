@@ -106,13 +106,26 @@ class SingleCalls:
         basename = role.lower().replace(' ', '_')
         instructions = (ROLES / (basename + '.md')).read_text(encoding='utf-8')
         name = f'{basename}_{count}'
-        audit(self.folder, name + '_input', {'instructions_file':'roles/'+basename+'.md',
-              'instructions':instructions,'packet':packet, 'schema':schema,
-              'provider':'Purdue GenAI Studio','model':self.model,'backend':provider_settings().backend})
+        input_record={'instructions_file':'roles/'+basename+'.md','instructions':instructions,
+                      'packet':packet,'schema':schema,'provider':'Purdue GenAI Studio',
+                      'model':self.model,'backend':provider_settings().backend}
         response,stage = None,'context_budget'
         try:
             body=request_parameters(self.model,instructions,packet,schema,role=role)
             budget=request_budget(body)
+            if role==RESEARCH and not budget['fits']:
+                from research_context import select_research_packet
+                audit(self.folder,name+'_full_input',input_record)
+                audit(self.folder,name+'_full_budget',budget)
+                def budget_for(candidate):
+                    return request_budget(request_parameters(self.model,instructions,candidate,schema,role=role))
+                packet,selection=select_research_packet(packet,budget_for)
+                audit(self.folder,name+'_excerpt_selection',selection)
+                input_record={**input_record,'packet':packet,'full_input_artifact':name+'_full_input.json',
+                              'selection_artifact':name+'_excerpt_selection.json'}
+                body=request_parameters(self.model,instructions,packet,schema,role=role)
+                budget=request_budget(body)
+            audit(self.folder,name+'_input',input_record)
             audit(self.folder,name+'_budget',budget)
             if not budget['fits']:
                 raise RuntimeError('Request exceeds the deployed context budget; no claims or evidence may be silently dropped.')
@@ -143,6 +156,12 @@ class SingleCalls:
             self.outcomes.setdefault(role,[]).append({'status':'parsed','response_id':response.id})
             return result
         except Exception as exc:
+            if not (self.folder/'nodes'/(name+'_input.json')).exists():
+                audit(self.folder,name+'_input',input_record)
+            if stage=='context_budget' and 'budget' in locals() and not (self.folder/'nodes'/(name+'_budget.json')).exists():
+                audit(self.folder,name+'_budget',budget)
+                if role==RESEARCH:
+                    audit(self.folder,name+'_excerpt_selection_failure',{'error':self.redact(str(exc)),'request_blocked':True})
             diagnostic = self.diagnostic(exc,stage,response)
             if getattr(exc,'body',None) is not None:
                 audit(self.folder,name+'_http_error_response',self.redact({
@@ -261,6 +280,17 @@ class Coordinator(StrategyManager):
                 else {'parts':[], 'metric_ids':[], **({'metrics':{}} if role==FINANCIAL else {})})
         return self.outputs[role]
 
+    def validation(self):
+        findings = super().validation()
+        for role, part in ((RESEARCH, PARTS[0]), (FINANCIAL, PARTS[2])):
+            claims = [claim for block in self.outputs[role].get('parts', [])
+                      if block['title'] == part for claim in block.get('claims', [])]
+            if not any(re.match(r'^Insight:\s*\S', claim['text'].strip()) for claim in claims):
+                findings[part].append('Include a cited Insight: claim that explains a business implication.')
+        if not re.match(r'^Insight:\s*\S', self.outputs[ADVISOR].get('rationale', '').strip()):
+            findings[PARTS[4]].append('Begin the rationale with an Insight: and include a condition for reassessment.')
+        return findings
+
     def manage(self):
         try:
             findings = self.review()
@@ -328,6 +358,21 @@ class ReportCompiler:
         # Only the compiler may create executable report annotation/thesis markers.
         text = text.replace('<!--','&lt;!--').replace('-->','--&gt;')
         statement=text if source_quote else claim or text
+        # Add only the original governing quarter heading for fiscal-year
+        # labels in this claim. Do not borrow a year from an unrelated section.
+        records=list(records)
+        additions={}
+        for record in records:
+            if record.get('kind')!='line':continue
+            for token in NUMBER.finditer(record['quote']):
+                binding=self.periods.bind(record['document'],record['line'],dec(token.group()))
+                if binding.get('method')!='quarter highlights heading' or binding['status']!='resolved':continue
+                for line in binding.get('evidence',[]):
+                    heading=self.periods.line(record['document'],line)
+                    if heading.startswith('Highlights from the '):
+                        additions[(record['document'],line)]={**record,'source_id':f"{record['document']}:L{line}",'line':line,'quote':heading}
+                break
+        records.extend(r for key,r in additions.items() if not any((old.get('document'),old.get('line'))==key for old in records))
         def replace(match):
             value = dec(match.group())
             candidates=[]
@@ -408,7 +453,7 @@ class ReportCompiler:
 
     def metric(self, record):
         if record['kind']=='ratio': return self.ratio(record)
-        if record['kind']=='quarter_fact':
+        if record['kind']=='quarter_fact' or (record['kind']=='fact' and record['source_id'].startswith('quarter:')):
             label=('Latest-quarter GAAP diluted EPS' if ':diluted_eps:' in record['source_id'] else
                    'Comparable prior-year quarter total revenue' if record['source_id'].endswith(':prior') else
                    'Latest-quarter total revenue')

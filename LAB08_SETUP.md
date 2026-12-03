@@ -92,3 +92,39 @@ tiktoken tokenizer; an uncached tokenizer can attempt a download. Offline replay
 itself does not fetch a tokenizer. Saved diagnostic reports and seeded-error
 runs remain local. Lab 08 still has unresolved numerical/report-review cases;
 the generic worksheet does not supply missing reviewed valuation inputs.
+
+The saved-quarter regression check is also available offline:
+
+```bash
+.venv/bin/python -B -m unittest -v test_lab09_quarterly_saved
+```
+
+Its public fixture under `test_fixtures/` contains selected saved filing lines,
+quarter facts and citation records. No key, downloaded run folder or live call
+is needed. It tests exact quarterly sources, strict unavailable-P/E quotes and
+bounded quarter-highlight headings. Passing these checks is not semantic
+verification or a completed live desk run.
+
+### Research Analyst context budgeting
+
+If a Research Analyst packet exceeds the configured context limit, the adapter
+selects whole original business and MD&A source records deterministically. It
+retains section openings/headings, representative topic evidence, adjacent lines,
+and all available sources already cited by the repair draft or named in feedback.
+The complete assigned release/Exhibit 99.1 and other groups stay unchanged.
+The role is told these are excerpts; omitted evidence must not be inferred.
+
+New runs save `research_analyst_N_full_input.json`, `_full_budget.json`, and
+`_excerpt_selection.json` beside the actual `_input.json` and `_budget.json`.
+The manifest lists selected and omitted IDs and hashes of retained records.
+Complete filing texts and the full source registry remain available to the
+Manager and mandatory Verifier. Output allowances, safety margins, strict
+completion validation and two-call role limits are unchanged. If the protected
+content cannot fit, the request stays blocked; nothing is silently truncated.
+
+```bash
+.venv/bin/python -B -m unittest -v test_research_context
+```
+
+This regression replays saved initial and repair budgets locally and uses a
+fake provider to test request handling. It makes no SEC or model request.

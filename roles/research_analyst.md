@@ -35,3 +35,15 @@ quote the full source sentence, including every year and paired value, so Python
 can establish each period. Retain the governing unit evidence; flag ambiguity.
 
 Fixed Flow protocol: the graph supplies context and selects the next node. This invocation is exactly one model call. Do not delegate or select a next node. Return the requested structured JSON only.
+
+For a warehouse retailer, investigate paid membership renewal, comparable sales
+and merchandise margin. Compare a like-for-like rate with its prior period.
+Use falling renewal, nonpositive comparable sales growth, or a lower merchandise
+margin as review thresholds. Revise the view if a later comparable filing reverses
+the move or shows a definition change. For other industries, select their own
+filing-backed drivers. Connect each claimed driver to the reported effect.
+Explain when the filing gives direction only and the dollar effect is unavailable.
+
+Include one non-headline claim beginning with "Insight:" in the Overview section.
+Use the normal claim evidence fields. Explain a business implication supported
+by the cited lines, and state which later filing observation would change it.

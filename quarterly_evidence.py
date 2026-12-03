@@ -16,7 +16,7 @@ QUARTER_IDS = ('quarter:subject:revenue:current', 'quarter:subject:revenue:prior
 WORDS = {'three':3, 'six':6, 'nine':9, 'twelve':12, 'thirteen':13,
          'fourteen':14, 'sixteen':16, 'seventeen':17, 'fifty-two':52, 'fifty-three':53}
 DURATION = re.compile(r'\b(\d+|'+ '|'.join(WORDS)+r')\s+(weeks?|months?)\s+ended\b',re.I)
-DATES = re.compile(r'\b[A-Za-z]+\s+\d{1,2},\s+\d{4}\b')
+DATES = re.compile(r'\b[A-Za-z]+\.?\s+\d{1,2},\s+\d{4}\b')
 STATEMENT = re.compile(r'consolidated\s+statements?\s+of\s+(?:income|operations|earnings)',re.I)
 
 
@@ -30,6 +30,8 @@ def values(line):
 
 
 def date_value(text):
+    text=re.sub(r'^Sept\.?\s','Sep ',text)
+    text=re.sub(r'^([A-Za-z]+)\.\s',r'\1 ',text)
     for pattern in ('%B %d, %Y','%b %d, %Y'):
         try: return datetime.strptime(text,pattern).date()
         except ValueError: pass
@@ -51,16 +53,21 @@ def quarter_records(text, matches, accession, currency='USD'):
     try:
         if currency!='USD': raise ValueError('Quarter currency cannot be established as USD.')
         anchors=[original_anchor(e) for e in matches.get('revenue',[])]
-        candidates={i for a in anchors for i in range(max(0,a-5),min(len(lines),a+6))
-                    if re.match(r'^\s*total\s+revenues?\s*\|',lines[i],re.I)}
-        if len(candidates)!=1: raise ValueError('No unique total-revenue row beside the saved Step 6 anchor.')
+        # The saved Step 6 total can be in an end-market table. Use the
+        # uniquely identifiable consolidated income statement, then reconcile
+        # its quarter values to that unchanged anchor, never to annual facts.
+        candidates=set()
+        for head in (i for i,t in enumerate(lines) if STATEMENT.search(t)):
+            stop=next((i for i in range(head+1,len(lines)) if re.search(r'CONSOLIDATED (?:BALANCE|STATEMENTS)|RECONCILIATION',lines[i],re.I)),len(lines))
+            candidates.update(i for i in range(head+1,stop) if re.match(r'^\s*(?:total\s+)?revenues?\s*\|',lines[i],re.I))
+        if len(candidates)!=1: raise ValueError('No unique revenue row in the consolidated income statement.')
         revenue_line=candidates.pop()
         statement=max((i for i in range(revenue_line) if STATEMENT.search(lines[i])),default=-1)
         if statement<0: raise ValueError('No identifiable consolidated income statement.')
         if re.search(r'non.?GAAP|adjusted', ' '.join(lines[max(0,statement-1):statement+2]),re.I):
             raise ValueError('Adjusted/non-GAAP table cannot supply the GAAP quarter.')
         unit_line=max((i for i in range(statement,revenue_line)
-                       if re.search(r'(?:dollars?|USD)\s+in\s+(?:millions|thousands)',lines[i],re.I)
+                       if re.search(r'\bin\s+(?:millions|thousands)\b',lines[i],re.I)
                        and re.search(r'except.*per.share',lines[i],re.I)),default=-1)
         duration_line=max((i for i in range(statement,revenue_line) if DURATION.search(lines[i])),default=-1)
         date_line=max((i for i in range(statement,revenue_line) if len(DATES.findall(lines[i]))>=2),default=-1)
@@ -77,6 +84,8 @@ def quarter_records(text, matches, accession, currency='USD'):
         scale=re.search(r'\bin\s+(millions|thousands)\b',lines[unit_line],re.I)[1].lower()
         amounts=values(lines[revenue_line])
         if len(amounts)!=len(dates): raise ValueError('Revenue cells do not match explicit period columns.')
+        if not any(values(lines[i])==amounts or values(lines[i])[:2]==amounts[column:column+2] for i in anchors):
+            raise ValueError('Consolidated quarter revenue does not reconcile to saved Step 6 total-revenue evidence.')
         headers=[location(i) for i in (statement,unit_line,duration_line,date_line)]
         def record(key,value,index,period,measurement):
             start=(period-timedelta(days=n*7-1)).isoformat() if unit=='week' else None
@@ -101,13 +110,17 @@ def quarter_records(text, matches, accession, currency='USD'):
         if not eps_anchors: raise ValueError('No saved Step 6 diluted-EPS evidence.')
         eps_candidates=[]
         for i in range(revenue_line+1,len(lines)):
-            if re.search(r'shares\s+(?:used|outstanding)|consolidated\s+balance',lines[i],re.I): break
-            if re.match(r'^\s*(?:Diluted|Assuming dilution)\s*\|',lines[i],re.I):
-                if not re.search(r'(?:income|earnings)\s+per\s+(?:common\s+)?share',' '.join(lines[max(statement,i-5):i]),re.I): continue
+            if re.search(r'consolidated\s+balance|^RECONCILIATION',lines[i],re.I): break
+            if re.match(r'^\s*(?:Diluted(?: earnings per (?:common )?share)?|Assuming dilution)\s*\|',lines[i],re.I):
+                last_share=max((j for j in range(statement,i) if re.search(r'shares\s+(?:used|outstanding)',lines[j],re.I)),default=-1)
+                last_eps=max((j for j in range(statement,i+1) if re.search(r'(?:income|earnings)\s+per\s+(?:common\s+)?share',lines[j],re.I)),default=-1)
+                if last_share>last_eps:continue
+                if not re.search(r'(?:income|earnings)\s+per\s+(?:common\s+)?share',' '.join(lines[max(statement,i-5):i+1]),re.I): continue
                 if re.search(r'adjusted|non.?GAAP',' '.join(lines[max(statement,i-5):i+1]),re.I): continue
                 eps_candidates.append(i)
         if len(eps_candidates)!=1: raise ValueError('No unique GAAP diluted EPS row, distinct from diluted share counts.')
         eps_line=eps_candidates[0]; eps=values(lines[eps_line])
+        confirmation=[]
         supported=any(abs(eps_line-i)<=5 for i in eps_anchors)
         if not supported:
             for i in eps_anchors:
@@ -118,10 +131,19 @@ def quarter_records(text, matches, accession, currency='USD'):
                 token=match[1].replace('$','').replace(',','').replace('−','-').strip()
                 value=Decimal('-'+token[1:-1] if token.startswith('(') else token)
                 supported |= len(eps)==len(dates) and value==eps[column]
+        if not supported and any(re.search(r'adjusted.*diluted.*EPS',lines[i],re.I) for i in eps_anchors):
+            # An adjusted EPS anchor is a locator only. Confirm the GAAP row
+            # separately in that reconciliation; never use the adjusted value.
+            for anchor in eps_anchors:
+                for i in range(max(0,anchor-40),anchor):
+                    if not re.match(r'^Diluted EPS\s*\|',lines[i],re.I):continue
+                    header=max((j for j in range(max(0,i-100),i) if len(DATES.findall(lines[j]))==len(dates)),default=-1)
+                    if header>=0 and [date_value(x) for x in DATES.findall(lines[header])]==dates and values(lines[i])==eps:
+                        supported=True;confirmation.extend([i,header])
         if len(eps)!=len(dates) or not supported:
             raise ValueError('GAAP quarter EPS does not reconcile to saved Step 6 evidence.')
         records[QUARTER_IDS[2]]=record(QUARTER_IDS[2],eps[column],eps_line,current,'USD/share')
-        records[QUARTER_IDS[2]]['period_evidence'].extend(location(i) for i in eps_anchors if i!=eps_line)
+        records[QUARTER_IDS[2]]['period_evidence'].extend(location(i) for i in sorted(set(confirmation or [i for i in eps_anchors if not re.search(r'adjusted|non.?GAAP',lines[i],re.I)])) if i!=eps_line)
     except (ValueError,KeyError,IndexError,TypeError,InvalidOperation) as exc:
         for item in records.values():
             if item['kind']=='missing': item['quote']='Quarter evidence unavailable: '+str(exc)

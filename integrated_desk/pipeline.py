@@ -102,14 +102,20 @@ class Desk:
   put(self.root/'manifest.json',{'format':1,'ticker':self.ticker,'artifacts':files,'final_sha256':digest(self.root/'final_report.md'),'status':status})
   self.hook.scan();print('Run status: '+status,flush=True);print('Run folder: '+str(self.root.resolve()),flush=True);print('Final report: '+str((self.root/'final_report.md').resolve()),flush=True)
   return self.root
- def execute(self,target,*,mode='auto',price=None,registry=None,team_run=None,reuse=None,start=None,discovery_start=date(1994,1,1),worksheet_source=None,reviewed_worksheet=None):
+ def execute(self,target,*,mode='auto',price=None,registry=None,team_run=None,reuse=None,start=None,discovery_start=date(1994,1,1),worksheet_source=None,reviewed_worksheet=None,archive_cache_from=(),price_cutoff=None,price_calendar="NYSE"):
   started=datetime.now().astimezone();stamp=started.strftime('%Y-%m-%d_%H-%M-%S_%f%z')+'_'+uuid4().hex[:10]
   screen=target.lower()=='screen';self.ticker=None if screen else target.upper()
   if not screen and not TICKER.fullmatch(self.ticker):raise ValueError('Invalid ticker')
   self.output.mkdir(exist_ok=True,parents=True);self.root=self.output/(('SCREEN' if screen else self.ticker)+'_'+stamp);self.root.mkdir()
-  self.hook=Hook(self.root,self.forbidden);self.shared=SharedSEC(self.root,self.ua,offline=bool(team_run))
+  self.hook=Hook(self.root,self.forbidden);self.shared=SharedSEC(self.root,self.ua,offline=bool(team_run),archive_runs=archive_cache_from)
   try:
    def ingest():
+    nonlocal price
+    if price_cutoff is not None:
+     from closing_price import read_close
+     receipt=read_close(self.ticker,price_cutoff,calendar_name=price_calendar)
+     put(self.root/'inputs/closing_price.json',receipt)
+     price=float(receipt['close'])
     put(self.root/'inputs/desk_input.json',{'target':target,'ticker':self.ticker,'started_at':started.isoformat(),'mode':mode,'price':price})
     shutil.copyfile(PROJECT/'worksheet_rules.json',self.root/'inputs/worksheet_rules.json')
     shutil.copyfile(PROJECT/'spinoff_seeker/factors.json',self.root/'inputs/factors.json')

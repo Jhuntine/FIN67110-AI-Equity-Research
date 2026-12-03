@@ -109,8 +109,16 @@ class FinancialCoverageTests(unittest.TestCase):
     setUp=fixtures.RoleTests.setUp
     tearDown=fixtures.RoleTests.tearDown
 
+    class InsightCalls(fixtures.FakeCalls):
+        def call(self, role, packet, schema, calculator=None):
+            output = super().call(role, packet, schema, calculator)
+            if role == FINANCIAL:
+                output['parts'][0]['claims'][-1]['text'] = (
+                    'Insight: Compare like-for-like quarter revenue to assess demand.')
+            return output
+
     def coordinator(self):
-        bundle=SourceBundle(self.desk);calls=fixtures.FakeCalls()
+        bundle=SourceBundle(self.desk);calls=self.InsightCalls()
         c=Coordinator(self.desk,bundle,calls,[])
         for role in fixtures.CATALOGUE: c.visit(role)
         return c,calls
@@ -152,7 +160,7 @@ class FinancialCoverageTests(unittest.TestCase):
 
     def test_bad_pe_claim_is_removed_before_advisor_and_audited(self):
         text='P/E is high relative to peers.'
-        class BadPeerPE(fixtures.FakeCalls):
+        class BadPeerPE(self.InsightCalls):
             def call(self,role,packet,schema,calculator=None):
                 output=super().call(role,packet,schema,calculator)
                 if role==FINANCIAL: output['parts'][0]['claims'][0]['text']=text

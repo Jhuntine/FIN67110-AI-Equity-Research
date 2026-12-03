@@ -84,6 +84,21 @@ class FactTests(unittest.TestCase):
         self.assertIsNone(results['debt_to_equity']['value'])
         self.assertIsNone(results['price_to_earnings']['value'])
 
+    def test_current_debt_uses_matching_balance_sheet_tag_for_each_period(self):
+        raw = fixture()
+        tags = raw['facts']['us-gaap']
+        prior = tags['LongTermDebtCurrent']['units']['USD'].pop()
+        current = dict(prior, val=7, end='2025-12-31', filed='2026-01-31')
+        tags['ShortTermBorrowings'] = {'units': {'USD': [current, dict(prior, val=99)]}}
+        values = desk.extract_facts(raw, '0000000001')['concepts']['current_debt']
+        self.assertEqual(values['current']['tag'], 'us-gaap:LongTermDebtCurrent')
+        self.assertEqual(values['prior']['tag'], 'us-gaap:ShortTermBorrowings')
+        del tags['LongTermDebtCurrent']
+        tags['LongTermDebtMaturitiesRepaymentsOfPrincipalInNextTwelveMonths'] = {
+            'units': {'USD': [dict(current, val=100)]}}
+        values = desk.extract_facts(raw, '0000000001')['concepts']['current_debt']
+        self.assertEqual(values['current']['val'], 7)
+
     def test_total_long_term_debt_does_not_double_count_current(self):
         raw = fixture()
         values = raw['facts']['us-gaap'].pop('LongTermDebtNoncurrent')

@@ -59,13 +59,15 @@ def canonical(url):
  return url.split('#',1)[0]
 
 class SharedSEC:
- def __init__(self,root,user_agent='',*,request=None,offline=False,saved_roots=()):
+ def __init__(self,root,user_agent='',*,request=None,offline=False,saved_roots=(),archive_runs=()):
   self.root=Path(root);self.ua=user_agent;self.request=request or requests.get;self.offline=offline;self.last=0
   self.folder=self.root/'sec_cache';self.folder.mkdir(exist_ok=True,parents=True)
   self.index=json.loads((self.folder/'index.json').read_text()) if (self.folder/'index.json').exists() else {}
   self.ledger=json.loads((self.root/'filings_read.json').read_text()) if (self.root/'filings_read.json').exists() else {}
   self.downloads=0;self.hits=0
   self.saved_roots=[Path(p) for p in saved_roots];self.saved_inventory={}
+  self.archive_roots=[Path(p).resolve()/'sec_cache' for p in archive_runs]
+  self.archive_indexes={}
  def relocate(self,root):self.root=Path(root);self.folder=self.root/'sec_cache'
  def note(self,url,part,form=None):
   match=re.search(r'/Archives/edgar/data/(\d+)/(\d{18})/',url)
@@ -96,6 +98,16 @@ class SharedSEC:
    # Historical filings are immutable. Import an existing response into this
    # run before considering a download; all consumers then use this one copy.
    if '/Archives/edgar/data/' in url:
+    for root in self.archive_roots:
+     if root not in self.archive_indexes:
+      self.archive_indexes[root]=json.loads((root/'index.json').read_text(encoding='utf-8'))
+     record=self.archive_indexes[root].get(url)
+     if not record:continue
+     path=(root/record['file']).resolve()
+     if not path.is_relative_to(root.resolve()) or not path.is_file() or digest(path)!=record['sha256']:
+      raise ValueError('Invalid archived SEC response for '+url)
+     self.seed(url,path.read_bytes(),'validated archive from prior run')
+     return self.get(url,part)
     key=hashlib.sha256(url.encode()).hexdigest()
     for root in self.saved_roots:
      manifest=root/'manifest.json'

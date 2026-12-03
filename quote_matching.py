@@ -45,3 +45,17 @@ def direct_quote_matches(quote, original):
     """Model-authored direct quotes must be literal contiguous saved excerpts."""
     return (bool(str(quote).strip()) and quote in original
             and retains_paired_sentence(quote, original))
+
+
+def paired_quarter_sentences(text):
+    """Exact two-year quarter distributions, with explicit parallel units."""
+    prefix=(r'For the three months ended (?P<month>[A-Z][a-z]+) (?P<day>\d{1,2}), '
+            r'(?P<year1>(?:19|20)\d{2}) and (?P<year2>(?:19|20)\d{2}), ')
+    value=r'\$?\d[\d,]*(?:\.\d+)?'
+    bodies=[(r'we repurchased (?P<shares1>'+value+r') million shares and (?P<shares2>'+value+r') million shares '
+             r'of our common stock for (?P<cash1>'+value+r') billion and (?P<cash2>'+value+r') billion, '
+             r'respectively, through our share repurchase program\.'),
+            (r'our Board of Directors declared dividends totaling (?P<dividend1>'+value+r') billion and '
+             r'(?P<dividend2>'+value+r') billion, respectively\.')]
+    for body in bodies:
+        yield from re.finditer(prefix+body,text)

@@ -7,7 +7,7 @@ def ingest(root,source,reviewed,ticker):
  source=Path(source).expanduser().resolve();target=root/'inputs/lab07';target.mkdir()
  inputs=json.loads((source/'worksheet_inputs.json').read_text())
  if inputs['ticker'].upper()!=ticker:raise ValueError('Reviewed worksheet ticker differs from the desk ticker')
- names=set(inputs['filings'])|{'facts.json','worksheet_inputs.json','worksheet_method.json','worksheet_reader.json','hook-validation.txt'}
+ names=set(inputs.get('evidence_files',[]))|set(inputs['filings'])|{'facts.json','worksheet_inputs.json','worksheet_method.json','worksheet_reader.json','hook-validation.txt'}
  for name in names:
   if Path(name).name!=name:raise ValueError('Worksheet evidence must use local basenames')
   shutil.copyfile(source/name,target/name)
@@ -37,7 +37,7 @@ def run(root):
   match=re.search(r'/data/(\d+)/(\d{18})/',url)
   if not match:raise ValueError('Worksheet filing URL has no accession')
   cik,digits=match.groups();acc=digits[:10]+'-'+digits[10:12]+'-'+digits[12:]
-  form='Form 10' if 'statement' in label.lower() or 'form 10' in label.lower() else 'Form 4' if 'Form 4' in label else '10-Q'
+  form='Form 10' if 'statement' in label.lower() or 'form 10' in label.lower() else 'Form 4' if 'Form 4' in label else '8-K' if '8-K' in label or 'Earnings release' in label else '10-K' if '10-K' in label else '10-Q'
   row=ledger.setdefault(acc,{'accession':acc,'form':form,'cik':cik,'parts':[],'documents':[]})
   if 'reviewed Lab 07 worksheet' not in row['parts']:row['parts'].append('reviewed Lab 07 worksheet')
   if url not in row['documents']:row['documents'].append(url)

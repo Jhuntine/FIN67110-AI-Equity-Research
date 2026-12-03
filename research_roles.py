@@ -442,6 +442,10 @@ class StrategyManager:
                     ('Explain quarter and separately labeled year-to-date performance, peers and definitions in words; no annualization. Python renders all numerical metrics and arithmetic.' if getattr(self.desk.args,'mode','annual')=='quarterly' else 'Explain annual performance, quarter, peers and definitions in words; Python renders all numerical metrics and arithmetic.'),
                     'Every cited ratio source_id must also appear in that claim.calculation_ids.'])
                 expected['required_quarter_metric_ids']=self.bundle.required_quarter_metrics
+                if getattr(self.desk.args,'mode','annual')=='quarterly':
+                    expected['required_quarter_sources']={key:deepcopy(self.bundle.sources[key]) for key in self.bundle.required_quarter_metrics}
+                    expected['unavailable_metrics']={key:deepcopy(row) for key,row in self.bundle.sources.items() if row.get('kind')=='ratio' and row.get('value') is None}
+                    expected['format_rules'].append('Use required_quarter_sources IDs for quarter citations. Copy their quotes exactly. For unavailable_metrics, state unavailable and copy the saved quote literally; do not derive P/E from quarterly EPS or change hyphens.')
                 expected['format_rules'].append('Cite every required quarter metric in the Valuation Insights claims: latest total revenue, comparable prior-year quarter total revenue, Python quarter growth, and GAAP diluted EPS. Keep these separate from annual facts. Peer operating margins and EPS alone cannot support a peer P/E comparison.')
         if feedback and role in self.outputs:
             expected['previous_draft_to_repair'] = deepcopy(self.outputs[role])
@@ -456,6 +460,12 @@ class StrategyManager:
         output = self.calls.call(role, self.packet(role, titles, feedback), schema,
                                  calculator=self.bundle.calculator if role == FINANCIAL else None)
         if role == FINANCIAL:
+            if getattr(self.desk.args,'mode','annual')=='quarterly':
+                from quarterly_mode import canonicalize_quarter_citations
+                changes=canonicalize_quarter_citations(output,self.bundle.sources,self.bundle.required_quarter_metrics)
+                if changes:
+                    suffix='repair' if feedback else 'initial'
+                    save_json(self.desk.folder()/f'financial_analyst_quarter_aliases_{suffix}.json',{'changes':changes})
             withheld=[]
             for part in output.get('parts',[]):
                 withheld.extend(c for c in part['claims'] if not peer_pe_supported(c,self.bundle.sources))

@@ -22,6 +22,55 @@ Equity research, financial statements, earnings analysis, and AI coding agents.
 
 For a clean clone, follow [Lab 08 setup](LAB08_SETUP.md), including the complete dependency install and local credential setup.
 
+## Checkpoint 4 quick start
+
+Read [Team 7’s Checkpoint 4](CHECKPOINT4.md) for the manual, client decision log,
+individual contributions and workshop demo.
+
+Use Python 3.12. On macOS:
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements_lab08.txt
+cp .env.example .env
+.venv/bin/python desk.py --help
+.venv/bin/python lab05_page.py
+```
+
+On Windows PowerShell:
+
+```powershell
+py -3.12 -m venv .venv
+.venv/Scripts/python.exe -m pip install -r requirements_lab08.txt
+Copy-Item .env.example .env
+.venv/Scripts/python.exe desk.py --help
+.venv/Scripts/python.exe lab05_page.py
+```
+
+Set the Purdue model key and your SEC contact information in `.env` before
+starting a live run. Open <http://127.0.0.1:8080> and enter a ticker. Use the
+same executable from the CLI. For a live ticker, pass the EDGAR acceptance
+timestamp with its time-zone offset and the applicable exchange calendar:
+
+```bash
+python desk.py TICKER --price-cutoff 2026-12-02T16:06:37-05:00 --price-calendar NYSE
+```
+
+The desk uses the last completed regular session as of that cutoff and saves
+the provider receipt at `inputs/closing_price.json`. If you obtained an
+independent close, use `--price PRICE` and retain the dated source with the
+run evidence. Quarterly mode does not annualize quarterly EPS for P/E.
+
+For a fresh run using a prior run's archive, add
+`--archive-cache-from PATH_TO_RUN`. It validates historical filing checksums
+and requests missing archives and current issuer metadata from SEC.
+`--reuse-sec-inputs` is for the frozen per-issuer inputs of a specific prior
+release. Do not use a stale issuer snapshot to detect a new release.
+
+To repeat the spin-off weight comparison without downloads, run
+`python -m spinoff_seeker.sensitivity PATH_TO_REGISTRY --start-date YYYY-MM-DD --factors PATH_TO_FACTORS`
+with the saved run's start date and factor file.
+
 ## Integrated desk and local Lab 05 page
 
 Run the fixed desk pipeline from this project folder:

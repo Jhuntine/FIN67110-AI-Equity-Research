@@ -38,3 +38,23 @@ period fields and punctuation. On repair retain valid analysis, replace defectiv
 quotes, and rewrite numeric prose in words without introducing new calculations.
 
 Fixed Flow protocol: the graph supplies context and selects the next node. This invocation is exactly one model call. Do not delegate or select a next node. The seven data tools and all allowed calculator results have already run in Python. Use only those returned ratios; no tool-call continuation or model arithmetic is allowed. State definitions explicitly. Select metrics by ID; Python supplies their values and arithmetic.
+
+For quarterly coverage, cite the exact IDs and quotes in required_quarter_sources.
+Equivalent fact records are not a reason to omit a required quarter citation.
+For unavailable_metrics, state unavailable using the saved reason and quote it
+literally. Never derive P/E from quarterly EPS or silently change quote hyphens.
+
+For a warehouse retailer, assess gross margin per dollar of merchandise sales,
+comparable sales growth, and paid membership renewal when reported. Use a fall
+below the comparable prior gross margin or renewal rate, or nonpositive comparable
+sales growth, as a review threshold. Check consistent periods and definitions.
+Reconsider the interpretation if the next comparable filing reverses the move or
+attributes it to a disclosed timing or definition change. For other industries,
+use filing-disclosed drivers relevant to their economics. Use Python metrics
+for comparisons. Explain where there is evidence for a dollar or margin effect
+and where the filing leaves it unquantified. Distinguish latest-quarter
+year-over-year revenue growth from the annual year-over-year pace.
+
+Include one "Insight:" claim in the Valuation Insights section. Connect a
+filing-supported business cause with a cited financial change and explain why
+it matters. Use the existing evidence and calculator IDs. Do not restate a headline.

@@ -59,19 +59,19 @@ class Provider:
         if role==RESEARCH:
             self.assert_context(packet,{'business','mda','release'})
             source=next(s for s in packet['context']['business'] if 'subscription' in s['quote'])
-            return Response({'parts':[{'title':title,'claims':[{'text':'The business uses a subscription model.',
+            return Response({'parts':[{'title':title,'claims':[{'text':('Insight: Recurring subscriptions support revenue visibility, subject to renewals.' if title == PARTS[0] else 'The business uses a subscription model.'),
                 'evidence':[{'source_id':source['source_id'],'quote':source['quote']}],'calculation_ids':[]}]}
                 for title in packet['expected_output']['parts']],'metric_ids':[]})
         if role==FINANCIAL:
             self.assert_context(packet,{'facts','ratios','quarter','peers','definitions','price'})
             source=next(s for s in packet['context']['ratios'] if s['source_id']=='ratio:subject:operating_margin_pct')
-            return Response({'parts':[{'title':PARTS[2],'claims':[{'text':'The cited operating margin supports the profitability analysis.',
+            return Response({'parts':[{'title':PARTS[2],'claims':[{'text':'Insight: The cited operating margin supports profitability if the cost mix holds.',
                 'evidence':[{'source_id':source['source_id'],'quote':source['quote']}],
                 'calculation_ids':[source['source_id']]},quarter_claim(packet)]}],'metric_ids':packet['expected_output']['required_metric_ids']})
         self.assert_context(packet,{'research_analyst','financial_analyst'})
         return Response({'thesis':'The cited business model and profitability support the thesis, subject to execution risk.',
             'recommendation':'Hold','deciding_metric_id':'ratio:subject:operating_margin_pct',
-            'rationale':'The operating margin is the deciding measure; the evidence does not establish a price target.'})
+            'rationale':'Insight: Reassess the recommendation if the operating margin falls as costs rise.'})
 
     @staticmethod
     def assert_context(packet,expected):

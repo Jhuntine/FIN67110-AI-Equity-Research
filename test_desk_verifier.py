@@ -95,6 +95,23 @@ class VerifierTests(unittest.TestCase):
         self.assertEqual(self.evidence.code_check(record)[0],'unsupported')
         self.assertEqual(self.evidence.code_check(self.ratio(definition=''))[0],'unsupported')
 
+    def test_invented_revenue_growth_fails_even_when_arithmetic_matches_invented_input(self):
+        inputs = [{'name': 'a', 'value': '120', 'source': source()},
+                  {'name': 'b', 'value': '100', 'source': source(end='2024-12-31', start='2024-01-01')}]
+        expression = '(a / b - 1) * 100'
+        actual, display = arithmetic(expression, inputs)
+        claim = {'kind': 'ratio', 'claim': 'revenue_growth_pct', 'value': actual,
+                 'display': display, 'expression': expression, 'inputs': inputs,
+                 'definition': 'Annual year-over-year revenue growth in percent.'}
+        self.assertEqual(self.evidence.code_check(claim)[0], 'correct')
+        fabricated = deepcopy(claim)
+        fabricated['inputs'][0]['value'] = '124'
+        fabricated['value'], fabricated['display'] = arithmetic(expression, fabricated['inputs'])
+        self.assertEqual(float(fabricated['value']) - float(actual), 4)
+        status, _, corrected = self.evidence.code_check(fabricated)
+        self.assertEqual(status, 'wrong')
+        self.assertEqual(corrected['value'], actual)
+
     def test_calculator_rejects_executable_expressions(self):
         for expression in ['__import__("os")','a.__class__','a ** 100','[a][0]']:
             with self.assertRaises(ValueError): expression_value(expression,{'a':'24'})

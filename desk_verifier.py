@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 import re
 import unicodedata
-from quote_matching import quote_matches, quote_normalized, retains_paired_sentence
+from quote_matching import quote_matches, quote_normalized, retains_paired_sentence,paired_quarter_sentences
 from period_binding import PeriodResolver
 
 NUMBER = re.compile(r'(?<![\w])[-−]?\$?\d[\d,]*(?:\.\d+)?%?')
@@ -191,6 +191,9 @@ class SavedEvidence:
                 # A wrapped quote must start on its cited line, not an adjacent line.
                 if not quote or position < 0 or position >= len(quote_normalized(line)):
                     return 'unsupported', 'Quoted line does not occur at the cited location in the saved filing.', None
+            for paired in paired_quarter_sentences(line):
+                if quote_normalized(paired[0]) not in quote_normalized(quote):
+                    return 'unsupported','Paired quarter values require the full original source sentence.',None
             expected_filing = self.aux.get('documents', {}).get(document)
             if not retains_paired_sentence(quote,line,normalized=True):
                 return 'unsupported','Paired year-by-year evidence requires the full original source sentence.',None
@@ -211,7 +214,7 @@ class SavedEvidence:
                 for key in ('period_start','duration'):
                     if source.get(key) is not None and binding.get(key) is not None and source[key]!=binding[key]:
                         return 'wrong','Declared '+key+' differs from the original value column/text: '+str(binding[key]),None
-                if binding.get('method')=='paired fiscal years':
+                if binding.get('method') in ('paired fiscal years','paired quarter periods'):
                     if not source.get('unit'):
                         return 'unsupported','Paired financial value has no declared unit.',None
                     if source['unit']!=binding['unit']:
@@ -228,8 +231,15 @@ class SavedEvidence:
             if record.get('kind') != 'ratio':
                 source=record.get('source',{})
                 result=self.check_source(record['value'],source)
-                if result[0]=='correct' and source.get('period_binding',{}).get('origin')=='prose':
+                if result[0]=='correct' and source.get('period_binding',{}).get('method')=='narrative event date':
                     claimed=self.periods.claim_period(source['document'],record.get('claim',''),record['value'],source.get('claim_span'))
+                    actual=self.periods.bind(source['document'],source['line'],record['value'],span=source.get('number_span'))
+                    if claimed.get('method')!='narrative event date':
+                        return 'unsupported','Narrative event date does not substantiate a financial amount or another kind of claim.',None
+                    if claimed.get('event_date')!=actual.get('event_date') or claimed.get('date_precision')!=actual.get('date_precision'):
+                        return 'wrong','Narrative event date disagrees with the cited event.',None
+                if result[0]=='correct' and source.get('period_binding',{}).get('origin')=='prose':
+                    claimed=self.periods.claim_period(source['document'],record.get('claim',''),record['value'],source.get('claim_span'),evidence_line=source.get('line'),source_span=source.get('number_span'))
                     if claimed['status']=='resolved':
                         if claimed['period_end']!=source.get('period_end'):
                             return 'wrong','Explicit claim period disagrees with the original value column/text.',None
@@ -290,6 +300,14 @@ def report_numbers(report):
     # dollar values and durations eligible; do not treat "10 years" as a form.
     for identifier in re.finditer(r'\b(?:Form\s+)?10[-\u2010\u2011](?:K|Q)(?:/A)?\b',''.join(visible),re.I):
         excluded.append((offsets[identifier.start()],offsets[identifier.end()-1]+1))
+    # Exact product identifier only. Adjacent amounts, rates, durations and
+    # fiscal years remain eligible; a bare 365 is never suppressed.
+    for identifier in re.finditer(r'\b(?:Microsoft|Dynamics)[ \t\u00a0\u202f]+(?P<id>365)(?![\w%]|\.\d)', ''.join(visible)):
+        excluded.append((offsets[identifier.start('id')],offsets[identifier.end('id')-1]+1))
+    # Literal software version in this exact saved product name only; nearby
+    # financial amounts, rates and bare version-like decimals remain eligible.
+    for identifier in re.finditer(r'\bCodeFusion[ \t\u00a0\u202f]+Studio[ \t\u00a0\u202f]+(?P<version>2\.0)(?![\w%]|\.\d)', ''.join(visible)):
+        excluded.append((offsets[identifier.start('version')],offsets[identifier.end('version')-1]+1))
     # Filing/accession list and runtime are provenance, not analytical quantities.
     for i, line in enumerate(report.splitlines(keepends=True)):
         if i < 2 and (line.startswith('Filings read:') or line.startswith('Run time:')):

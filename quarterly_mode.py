@@ -151,3 +151,24 @@ def populate_bundle(bundle,desk):
                         'quote':definition.get('description',definition.get('label',tag)),
                         'filing':'SEC companyfacts taxonomy metadata','selected':entity_facts['concepts'][name]['selected_tag']=='us-gaap:'+tag})
     save_json(folder/'role_sources.json',bundle.sources);save_json(folder/'additional_filings_read.json',bundle.additional_documents)
+
+
+def canonicalize_quarter_citations(output,sources,required):
+    """Map identical saved fact aliases to required quarter IDs, never fix quotes."""
+    from quote_matching import direct_quote_matches
+    changes=[]
+    fields=('kind','value','tag','period_start','period_end','filing','unit','quote')
+    aliases={}
+    for target in required:
+        if not target.startswith('quarter:subject:'):continue
+        old=target.replace('quarter:','fact:',1);a,b=sources.get(old),sources.get(target)
+        if a and b and a.get('kind')=='fact' and a.get('value') is not None and all(a.get(k)==b.get(k) for k in fields):
+            aliases[old]=target
+    for part in output.get('parts',[]):
+        for claim in part.get('claims',[]):
+            for cite in claim.get('evidence',[]):
+                key=cite.get('source_id');quote=cite.get('quote','')
+                if key in aliases and direct_quote_matches(quote,sources[key]['quote']) and len(quote.strip())>=min(12,len(sources[key]['quote'].strip())):
+                    cite['source_id']=aliases[key]
+                    changes.append({'from':key,'to':aliases[key],'reason':'Identical saved value/tag/unit/period/accession and literal source quote.'})
+    return changes

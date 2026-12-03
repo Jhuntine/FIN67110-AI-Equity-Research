@@ -33,7 +33,7 @@ CONCEPTS = {
                             'StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest']),
     'long_term_debt': ('USD', False, ['LongTermDebtNoncurrent', 'LongTermDebt']),
     'current_debt': ('USD', False, ['LongTermDebtCurrent',
-                                  'LongTermDebtMaturitiesRepaymentsOfPrincipalInNextTwelveMonths']),
+                                  'ShortTermBorrowings']),
     'operating_cash_flow': ('USD', True, ['NetCashProvidedByUsedInOperatingActivities']),
     'capex': ('USD', True, ['PaymentsToAcquirePropertyPlantAndEquipment']),
 }
@@ -247,10 +247,22 @@ def extract_facts(raw, cik):
                  'Every value matches revenue dates; latest-filed comparative wins. Missing is not zero.'}
     for name, (unit, duration, tags) in CONCEPTS.items():
         tag, rows = choose_tag(raw, tags, unit, duration)
+        values = {key: pick_period(rows, period, duration, tag, unit)
+                  for key, period in (('current', current), ('prior', prior))}
+        if name == 'current_debt':
+            # Use a same-period balance-sheet carrying amount. A forecast of
+            # next year's repayments does not establish the current balance.
+            for key, period in (('current', current), ('prior', prior)):
+                for candidate in tags:
+                    row = pick_period(fact_rows(raw, candidate, unit, duration),
+                                      period, duration, candidate, unit)
+                    if row is not None:
+                        values[key] = row
+                        break
+            tag = (values['current'] or values['prior'] or {}).get('tag', '').removeprefix('us-gaap:') or None
+            rows = fact_rows(raw, tag, unit, duration) if tag else []
         result['concepts'][name] = {'selected_tag': f'us-gaap:{tag}' if tag else None,
-            'latest_available_end': max((r['end'] for r in rows), default=None),
-            'current': pick_period(rows, current, duration, tag, unit),
-            'prior': pick_period(rows, prior, duration, tag, unit)}
+            'latest_available_end': max((r['end'] for r in rows), default=None), **values}
     return result
 
 

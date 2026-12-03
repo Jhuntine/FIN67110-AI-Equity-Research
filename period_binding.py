@@ -6,10 +6,10 @@ values; year-only columns require an explicit fiscal-calendar mapping in the tex
 from datetime import datetime,timedelta
 from decimal import Decimal
 import re
-from quote_matching import paired_year_sentences
+from quote_matching import paired_year_sentences,paired_quarter_sentences
 
 TOKEN=re.compile(r'(?<!\w)[-−]?\$?\d[\d,]*(?:\.\d+)?%?')
-DATE=re.compile(r'\b(?:[A-Z][a-z]+\s+\d{1,2},\s+\d{4}|\d{4}-\d{2}-\d{2})\b')
+DATE=re.compile(r'\b(?:[A-Z][a-z]+\.?\s+\d{1,2},\s+\d{4}|\d{4}-\d{2}-\d{2})\b')
 YEAR=re.compile(r'\b(?:19|20)\d{2}\b')
 WORDS={'three':3,'six':6,'nine':9,'twelve':12,'thirteen':13,'fourteen':14,'sixteen':16,'seventeen':17}
 DURATION=re.compile(r'\b(\d+|'+ '|'.join(WORDS)+r')[\s-]+(weeks?|months?)(?:\s+ended)?\b',re.I)
@@ -28,6 +28,8 @@ def token_amount(match,text):
 
 
 def date_value(text):
+    text=re.sub(r'^Sept\.?\s','Sep ',text)
+    text=re.sub(r'^([A-Za-z]+)\.\s',r'\1 ',text)
     for fmt in ('%B %d, %Y','%b %d, %Y','%Y-%m-%d'):
         try:return datetime.strptime(text,fmt).date()
         except ValueError:pass
@@ -91,6 +93,16 @@ class PeriodResolver:
                     entry=period(end,int(match[2]) if match[2] else None,'week' if match[2] else None)
                     entry['evidence']=[index+1]
                     mappings.setdefault(label,[]).append(entry)
+            for index,line in enumerate(lines):
+                for match in re.finditer(r'('+DATE.pattern+r')\s*\(fiscal ((?:19|20)\d{2})\)\s*was a (52|53)-week fiscal period',line,re.I):
+                    try:entry=period(date_value(match[1]),int(match[3]),'week')
+                    except ValueError:continue
+                    entry['evidence']=[index+1];mappings.setdefault(match[2],[]).append(entry)
+            for index,line in enumerate(lines):
+                for match in re.finditer(r'fiscal (?:[a-z]+ quarter and fiscal year|year) ((?:19|20)\d{2}), which ended ('+DATE.pattern+r')',line,re.I):
+                    try:entry=period(date_value(match[2]))
+                    except ValueError:continue
+                    entry['evidence']=[index+1];mappings.setdefault(match[1],[]).append(entry)
             self.calendars[document]={year:rows[0] for year,rows in mappings.items()
                 if len({(r['period_start'],r['period_end'],r['duration']) for r in rows})==1}
 
@@ -98,7 +110,7 @@ class PeriodResolver:
         lines=self.lines.get(document,[])
         return lines[line-1] if 1<=line<=len(lines) else ''
 
-    def claim_period(self,document,text,value,span=None):
+    def claim_period(self,document,text,value,span=None,evidence_line=None,source_span=None):
         candidates=[m for m in TOKEN.finditer(text) if token_amount(m,text)==amount(str(value))]
         if span is not None:candidates=[m for m in candidates if list(m.span())==list(span)]
         scoped=prose_clause(text,candidates[0]) if len(candidates)==1 else text
@@ -107,6 +119,20 @@ class PeriodResolver:
             result=(self.text_period(document,1,candidates[0],text=text) if len(candidates)==1 else
                     unresolved('Claim has no unique numerical occurrence.','text'))
         except ValueError:result=unresolved('Claim contains an invalid period date.','text')
+        if evidence_line is not None:
+            labels=re.findall(r'\b(first|second|third|fourth) quarter of fiscal year ((?:19|20)\d{2})\b',text,re.I)
+            if labels:
+                explicit=True
+                binding=self.bind(document,evidence_line,value,span=source_span)
+                if binding.get('method')=='quarter highlights heading' and binding['status']=='resolved':
+                    result=unresolved('Explicit quarter label does not uniquely match the original heading.','text')
+                    unique={(q.lower(),y) for q,y in labels}
+                    if len(unique)==1:
+                        q,y=next(iter(unique))
+                        if q==binding['fiscal_quarter'] and y in (binding['fiscal_year'],binding['prior_fiscal_year']):
+                            end=binding['period_end'] if y==binding['fiscal_year'] else binding['comparison_period_end']
+                            result={'status':'resolved','method':'explicit quarter matched to original heading',
+                                'period_end':end,'period_start':None,'duration':'3 months'}
         return {**result,'explicit_period':explicit}
 
     def bind(self,document,line,value,span=None,column=None):
@@ -135,7 +161,7 @@ class PeriodResolver:
         except ValueError:return unresolved('Original prose contains an invalid period date.','text')
 
     def table_period(self,document,line,count,column,span):
-        lines=self.lines[document];header=None
+        lines=self.lines[document];header=None;column_labels=[];label_evidence=[]
         for index in range(line-2,max(-1,line-82),-1):
             text=lines[index]
             if '|' not in text:continue
@@ -146,7 +172,11 @@ class PeriodResolver:
             years=[YEAR.fullmatch(c) for c in cells]
             if cells and (all(full) or all(years)):
                 # A closer heading with a different shape blocks use of an older table.
-                if len(cells)!=count:return unresolved('Period heading does not match the number of data columns.','table')
+                if len(cells)!=count:
+                    labels=[c.strip().lower().replace('*','') for c in lines[index+1].split('|') if c.strip()] if index+1<line-1 else []
+                    if all(full) and len(cells)==2 and count==5 and labels==['revenue','% of revenue','y/y %','revenue','% of revenue']:
+                        cells=[cells[0]]*3+[cells[1]]*2;column_labels=labels;label_evidence=[index+2]
+                    else:return unresolved('Period heading does not match the number of data columns.','table')
                 header=(index,cells,all(full));break
         if header is None:return unresolved('No explicit matching period heading was found.','table')
         index,cells,full=header
@@ -165,7 +195,7 @@ class PeriodResolver:
                     known=self.calendars[document].get(label)
                     if known and known['period_end']!=date_value(date).isoformat():
                         return unresolved('Date columns conflict with the stated fiscal calendar.','table')
-        evidence=[index+1]
+        evidence=[index+1]+label_evidence
         if not full:
             entry=self.calendars[document].get(cells[column])
             if not entry:return unresolved('Year column has no unambiguous explicit fiscal-end mapping.','table')
@@ -205,6 +235,10 @@ class PeriodResolver:
                 return unresolved('Repeated/mixed date columns lack an unambiguous duration mapping.','table')
             result=period(dates[column],n,unit)
             if duration_line:evidence.append(duration_line)
+        if column_labels:
+            result['column_label']=column_labels[column]
+            if '%' in column_labels[column]:result['unit']='percent'
+            if column_labels[column]=='y/y %':result['comparison_period_end']=date_value(cells[-1]).isoformat()
         return {'status':'resolved','method':'table',**result,'column':column,
                 'number_span':list(span),'evidence':sorted(set(evidence))}
 
@@ -225,9 +259,98 @@ class PeriodResolver:
                 'number_span':list(token.span()),'evidence':sorted(set([line,index+1]+entry['evidence']))}
         return None
 
+    def quarter_highlights_period(self,document,line,token):
+        lines=self.lines.get(document,[])
+        current=self.line(document,line)
+        label=bool(re.fullmatch(r'Highlights from the (first|second|third|fourth) quarter of fiscal year ((?:19|20)\d{2}) compared with the (first|second|third|fourth) quarter of fiscal year ((?:19|20)\d{2}) included:',current,re.I))
+        if not (label or current.lstrip().startswith('•') or (line>=2 and lines[line-2].strip()=='•')):return None
+        # Product identifiers do not acquire a financial meaning from a heading.
+        if not (label or token[0].startswith('$') or token[0].endswith('%') or re.match(r'\s*(?:%|billion\b|million\b|thousand\b)',current[token.end():],re.I)):
+            return None
+        index=line-1 if label else line-2;heading=None
+        pattern=(r'Highlights from the (first|second|third|fourth) quarter of fiscal year ((?:19|20)\d{2}) '
+                 r'compared with the (first|second|third|fourth) quarter of fiscal year ((?:19|20)\d{2}) included:')
+        while index>=0:
+            row=lines[index].strip()
+            match=re.fullmatch(pattern,row,re.I)
+            if match:heading=(index,match);break
+            if row=='•' or row.startswith('• '):index-=1;continue
+            if index>0 and lines[index-1].strip()=='•':index-=2;continue
+            return None
+        if not heading:return None
+        index,match=heading
+        if match[1].lower()!=match[3].lower() or int(match[2])-int(match[4])!=1:
+            return unresolved('Quarter highlights heading does not establish comparable fiscal quarters.','quarter highlights heading')
+        covers=[];pairs={}
+        for i,row in enumerate(lines):
+            cover=re.search(r'For the Quarterly Period Ended ('+DATE.pattern+r')',row,re.I)
+            if cover:covers.append((date_value(cover[1]),i+1))
+            table=re.match(r'^Three Months Ended ([A-Za-z]+\s+\d{1,2}),\s*\|',row,re.I)
+            if table:
+                years=YEAR.findall(row[table.end():])
+                if len(years)!=2:continue
+                ends=tuple(date_value(table[1]+', '+year) for year in years)
+                pairs.setdefault(ends,[]).append(i+1)
+        if len({d for d,_ in covers})!=1:return unresolved('Quarter cover date is missing or conflicting.','quarter highlights heading')
+        end=covers[0][0]
+        matching=[(ends,where) for ends,where in pairs.items() if ends[0]==end and 350<=(ends[0]-ends[1]).days<=380]
+        if len(matching)!=1:return unresolved('No unique three-month comparison table matches the quarter cover.','quarter highlights heading')
+        ends,where=matching[0]
+        unit=None
+        if token[0].endswith('%') or re.match(r'\s*%',current[token.end():]):unit='percent'
+        elif token[0].startswith('$'):
+            scale=re.match(r'\s*(billion|million|thousand)\b',current[token.end():],re.I)
+            if scale:unit='USD '+scale[1].lower()
+        if label:
+            years=list(YEAR.finditer(current))
+            if token.span() not in [m.span() for m in years]:return None
+            end=ends[[m.span() for m in years].index(token.span())]
+        return {'status':'resolved','method':'quarter highlights heading',**period(end),
+            'duration':'3 months','fiscal_quarter':match[1].lower(),'fiscal_year':match[2],'prior_fiscal_year':match[4],
+            'comparison_period_end':ends[1].isoformat(),**({'unit':unit} if unit else {}),'number_span':list(token.span()),
+            'evidence':sorted(set([line,index+1,covers[0][1],where[0]]))}
+
+    def narrative_event_date(self,document,line,token,text=None):
+        text=self.line(document,line) if text is None else text
+        patterns=[(r'\b(?:originally )?established in (?P<year>(?:19|20)\d{2})\b','year'),
+                  (r'\bincorporated in [A-Za-z][A-Za-z ]{0,60} in (?P<year>(?:19|20)\d{2})\b','year'),
+                  (r'\bIn (?P<month>January|February|March|April|May|June|July|August|September|October|November|December) (?P<year>(?:19|20)\d{2}), we announced\b','month')]
+        for pattern,precision in patterns:
+            for match in re.finditer(pattern,text):
+                if token.start()!=match.start('year') or token[0].rstrip(',')!=match['year']:continue
+                value=match['year']
+                if precision=='month':value+='-'+datetime.strptime(match['month'],'%B').strftime('%m')
+                return {'status':'resolved','method':'narrative event date','period_start':None,'period_end':None,
+                    'event_date':value,'date_precision':precision,'number_span':list(token.span()),'evidence':[line]}
+        return None
+
+    def quarter_comparison_heading(self,document,line,token):
+        if line<2:return None
+        heading=self.line(document,line-1)
+        match=re.fullmatch(r'Three Months Ended ('+DATE.pattern+r') Compared with Three Months Ended ('+DATE.pattern+r')',heading)
+        if not match:return None
+        end,prior=map(date_value,match.groups())
+        if not 350<=(end-prior).days<=380:return unresolved('Comparison dates are not comparable quarters.','quarter comparison heading')
+        return {'status':'resolved','method':'quarter comparison heading',**period(end),'duration':'3 months',
+            'comparison_period_end':prior.isoformat(),'number_span':list(token.span()),'evidence':[line-1,line]}
+
     def text_period(self,document,line,token,text=None):
         original_text=text is None
         text=self.line(document,line) if text is None else text
+        event=self.narrative_event_date(document,line,token,text=text)
+        if event is not None:return event
+        if original_text and text.startswith('Highlights from the '):
+            label=self.quarter_highlights_period(document,line,token)
+            if label is not None and label['status']=='resolved':return label
+        for paired in paired_quarter_sentences(text):
+            for name in ('shares','cash','dividend'):
+                for index in (1,2):
+                    key=name+str(index)
+                    if key not in paired.groupdict() or token.span()!=paired.span(key):continue
+                    end=date_value(paired['month']+' '+paired['day']+', '+paired['year'+str(index)])
+                    return {'status':'resolved','method':'paired quarter periods',**period(end),'duration':'3 months',
+                        'unit':'million shares' if name=='shares' else 'USD billion',
+                        'number_span':list(token.span()),'evidence':[line]}
         for paired in paired_year_sentences(text):
             for name in ('shares','price','total'):
                 for index in (1,2):
@@ -295,6 +418,10 @@ class PeriodResolver:
             if not years and original_text and not durations:
                 heading=self.highlights_period(document,line,token)
                 if heading is not None:return heading
+                quarter_heading=self.quarter_highlights_period(document,line,token)
+                if quarter_heading is not None:return quarter_heading
+                comparison=self.quarter_comparison_heading(document,line,token)
+                if comparison is not None:return comparison
             if len(years)!=1:return unresolved('Applicable prose does not establish one explicit period.','text')
             entry=self.calendars[document].get(next(iter(years)))
             if not entry:return unresolved('Explicit prose year lacks a fiscal-end mapping.','text')

@@ -68,6 +68,17 @@ class DeskTests(unittest.TestCase):
  def test_unknown_ticker_spinoff_not_applicable_but_team_and_worksheet_run(self):
   _,folder=self.run_desk();self.assertIsNone(json.loads((folder/'inputs/spinoff.json').read_text()))
   self.assertIn('not applicable',(folder/'final_report.md').read_text());self.assertTrue((folder/'team/verified_report.md').exists())
+ def test_dated_close_is_recorded_before_team_runs(self):
+  from datetime import datetime
+  cutoff=datetime.fromisoformat('2026-11-24T07:03:22-05:00')
+  receipt={'ticker':'TEST','close':'80.25','trading_date':'2026-11-23','adjusted':False}
+  self.requests=[]
+  desk=Desk(self.p/'dated',backend=FakeParts(),ua='Fixture contact@example.invalid')
+  with patch('requests.get',side_effect=self.request), patch('closing_price.read_close',return_value=receipt) as close, contextlib.redirect_stdout(io.StringIO()):
+   folder=desk.execute('TEST',price_cutoff=cutoff,price_calendar='NASDAQ')
+  close.assert_called_once_with('TEST',cutoff,calendar_name='NASDAQ')
+  self.assertEqual(json.loads((folder/'inputs/closing_price.json').read_text()),receipt)
+  self.assertEqual(json.loads((folder/'inputs/desk_input.json').read_text())['price'],80.25)
  def test_empty_screen_does_not_invent_ticker_or_call_team(self):
   backend=FakeParts(empty=True);_,folder=self.run_desk('screen',backend)
   self.assertEqual(backend.events,['seeker']);self.assertFalse((folder/'team').exists())
@@ -104,6 +115,22 @@ class DeskTests(unittest.TestCase):
  def test_annual_worksheet_uses_exact_saved_operands(self):
   folder=self.p/'team';team_files(folder);rules=json.loads((Path(__file__).parent/'worksheet_rules.json').read_text());data=worksheet.compute(folder,rules,None)
   self.assertEqual(data['calculations']['owner_cash_flow']['value'],'9');self.assertEqual(data['calculations']['owner_cash_flow']['arithmetic'],'12 + 5 - 8 = 9')
+
+class ArchiveReuseTests(unittest.TestCase):
+ def test_cached_archive_needs_no_network_and_corruption_fails(self):
+  with tempfile.TemporaryDirectory() as directory:
+   root=Path(directory)
+   previous=SharedSEC(root/'previous',offline=True)
+   previous.seed(URL,b'filing')
+   current=SharedSEC(root/'current',offline=True,archive_runs=[previous.root])
+   self.assertEqual(current.get(URL),b'filing')
+   self.assertEqual(current.downloads,0)
+   self.assertEqual(current.index[URL]['origin'],'validated archive from prior run')
+   (previous.folder/previous.index[URL]['file']).write_bytes(b'changed')
+   fresh=SharedSEC(root/'fresh',offline=True,archive_runs=[previous.root])
+   with self.assertRaisesRegex(ValueError,'Invalid archived SEC response'):
+    fresh.get(URL)
+
 
 class IntegrationBoundaryTests(unittest.TestCase):
  def test_skill_is_a_saved_file_and_numeric_recomputation_is_rejected(self):
