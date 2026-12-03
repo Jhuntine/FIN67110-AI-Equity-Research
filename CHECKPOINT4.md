@@ -7,7 +7,7 @@
 | Client recommendation and decision log | [Client decision log](CLIENT_DECISION_LOG.md) |
 | Individual contributions | [Team contributions](TEAM_CONTRIBUTIONS.md) |
 | Claim audit and role diagnosis | [Claim audit](checkpoint_evidence/checkpoint4/CLAIM_AUDIT.md) |
-| This week's earnings run | Team member's GitHub report link and EDGAR/push times pending insertion |
+| This week's earnings runs | [December 1 attempts](PRODUCT_MANUAL.md#december-1-live-run-attempts). A passing report and a publication timestamp are still pending. |
 
 For Brightspace, submit the repository tree permalink at the reviewed full commit SHA.
 
