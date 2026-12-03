@@ -1,5 +1,16 @@
 # Team 7 · Checkpoint 4
 
+**Client:** An investor seeking absolute return.
+
+## Current status
+
+We integrated the research team, the verifier, and the valuation worksheet into one desk.
+We tested the desk on Google and Microsoft and published an Analog Devices report last week.
+On December 1, Shashank documented live-run attempts for CPRT, VSTS, and CTRN. None of those attempts produced a verified final report and worksheet. [Run notes](https://github.com/shashankgopalakrishnan-dotcom/Equity-Analyst-Project/blob/411d82e390f2a0efef1a9643c08e510bf87a1aa2/WEEK_7/CHECKPOINT_4_WORK_STATUS.md)
+
+
+On December 3, the Kroger (KR) desk run passed automated verification with all 23 numeric checks correct. Shashank's publication record places the push 3h 41m 4s after EDGAR acceptance. [Final report](checkpoint_evidence/checkpoint4/kroger/final_report.md) and [worksheet](checkpoint_evidence/checkpoint4/kroger/worksheet/worksheet.md).
+
 | Deliverable | Location |
 | --- | --- |
 | Setup, run and demo instructions | [README](README.md#checkpoint-4-quick-start) |
@@ -7,18 +18,18 @@
 | Client recommendation and decision log | [Client decision log](CLIENT_DECISION_LOG.md) |
 | Individual contributions | [Team contributions](TEAM_CONTRIBUTIONS.md) |
 | Human audit worksheets and role diagnosis | [ADI team report audit](checkpoint_evidence/checkpoint4/ADI_HUMAN_AUDIT_WORKSHEET.md), [Netflix 11-claim audit](checkpoint_evidence/checkpoint4/CLAIM_AUDIT.md) |
-| This week's earnings runs | [December 1 attempts](PRODUCT_MANUAL.md#december-1-live-run-attempts). A passing report and a publication timestamp are still pending. |
+| This week's earnings report | [Kroger live-run evidence and timestamps](checkpoint_evidence/checkpoint4/kroger/README.md) |
 
 For Brightspace, submit the repository tree permalink at the reviewed full commit SHA.
 
 ## Verification so far
 
-The updated snapshot passed 229 desk unit and integration tests and 97 seeker
+The updated snapshot passed 238 desk unit and integration tests and 97 seeker
 tests. The saved-report page backend loaded the prior ADI report from its
 completed run folder. The tests include a fabricated growth result that is
 four percentage points above the source-based result, an archive checksum
 check, and a dated closing-price receipt test. A fresh semantic run for this
-snapshot remains open.
+snapshot remains open. The imported Kroger report passed on the patched clone described in its evidence.
 
 ## Workshop demo
 

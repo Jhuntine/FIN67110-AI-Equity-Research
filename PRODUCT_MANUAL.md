@@ -4,7 +4,7 @@ The desk helps an absolute-return investor review an earnings release or screen 
 
 | Stage | What it does | Evidence to inspect |
 | --- | --- | --- |
-| SEC input | Selects filings and stores responses with checksums. Later runs can reuse archived filing responses and refresh issuer metadata. An explicit release cutoff saves a dated unadjusted closing-price receipt. | `sec_cache/index.json`, `team/selected_filings.json` |
+| SEC input | Selects filings from prepared local issuer data and reuses checksum-validated local documents. Missing SEC inputs stop the run. The optional market-price lookup can save a dated unadjusted closing-price receipt. | `sec_cache/index.json`, `team/selected_filings.json` |
 | Seeker | Screens spin-offs within 90 calendar days after distribution. Missing evidence can leave a name unranked. | `seeker/screen.json`, `skill/seeker_output.txt` |
 | Research Analyst | Uses filing text to explain the business and identify a driver with a cited Insight and a condition for reassessment. | `team/research_analyst.json` |
 | Financial Analyst | Uses comparable reporting periods and Python-calculated ratios. | `team/facts.json`, `team/calculations.json` |
@@ -33,9 +33,9 @@ and [comparison](https://github.com/shashankgopalakrishnan-dotcom/Equity-Analyst
 | --- | --- | --- |
 | Alphabet and Microsoft | [Joseph's reports and comparisons](https://github.com/Jhuntine/Financial-Analysis/blob/00b65aaa9387a82e80ad64a8bba830fd1605a5cb/Checkpoint%203/Completed_Worksheets_2026-11-22/README.md) | Earlier offline replay with saved team inputs. Joseph used Windows. |
 | Analog Devices | [Published report](https://github.com/hermione0305/FIN67110-AI-Equity-Research/blob/a38efecb3853904368f79cc8d12e190d39c9c861/runs/live/ADI_2026-11-24_12-37-52_083862-0500_a5ba5da0f8/final_report.md) | Prior-week report ran on macOS, passed the final hook, and was committed 5h 36m 54s after EDGAR accepted the 8-K. The worksheet is labeled practice/after. |
-| This week's report | [December 1 live-run attempts](#december-1-live-run-attempts) | The team member reported three attempted filings and no passing final report or worksheet. |
+| Kroger (KR), Dec. 3 | [Final report](checkpoint_evidence/checkpoint4/kroger/final_report.md) and [worksheet](checkpoint_evidence/checkpoint4/kroger/worksheet/worksheet.md) | Passed 23/23 numeric checks on Shashank's patched clone. EDGAR accepted the 8-K at 7:04:21 a.m. ET. Shashank recorded push to his branch at 10:45:25 a.m. ET. The worksheet has no supported per-share value or dated receipt for the input price. |
 
-Keep provider exports in the locally authorized data location. A clean clone does not carry licensed market data or private credentials. A production demo can reuse saved SEC evidence and request missing records. Keep the data date, source, and filing period visible. Results can still depend on source availability, model capacity and latency.
+Keep provider exports in the locally authorized data location. A clean clone does not carry licensed market data or private credentials. A new analysis uses a prepared local SEC packet. The desk identifies any missing required filing without issuing an SEC request. Keep the data date, source, and filing period visible. Results can still depend on source availability, model capacity and latency.
 
 ## December 1 live-run attempts
 
@@ -59,13 +59,12 @@ respectively.
 
 ### Later attempts and handoff
 
-Shashank's [dated handoff](https://github.com/shashankgopalakrishnan-dotcom/Equity-Analyst-Project/blob/2168930fe46ccb219dc1aa1fab7bbf0f9a5bdea3/WEEK_7/RESTART_HERE_CHECKPOINT4.md) reports no committed
-passing live report. It also records a late Marvell attempt, a Cracker Barrel
+Shashank's [earlier dated handoff](https://github.com/shashankgopalakrishnan-dotcom/Equity-Analyst-Project/blob/2168930fe46ccb219dc1aa1fab7bbf0f9a5bdea3/WEEK_7/RESTART_HERE_CHECKPOINT4.md) records the unresolved attempts before the successful Kroger run. It also records a late Marvell attempt, a Cracker Barrel
 attempt that still needed review, and a new clean virtual-environment check
-where a patched run received Purdue HTTP 500. The newest attempts in that
-record were in progress. The workshop notes must use the final run status and
-actual push time if those attempts are subsequently completed.
+where a patched run received Purdue HTTP 500. See the [December 3 handoff](https://github.com/shashankgopalakrishnan-dotcom/Equity-Analyst-Project/blob/1466933f4fe44d1b8647e9f255976bc9900c0110/WEEK_7/RESTART_HERE_CHECKPOINT4.md) for the subsequent Kroger results.
 
 The [revised product manual draft](https://github.com/shashankgopalakrishnan-dotcom/Equity-Analyst-Project/blob/2168930fe46ccb219dc1aa1fab7bbf0f9a5bdea3/WEEK_7/CHECKPOINT_4_PRODUCT_MANUAL_REVISED_DRAFT.md)
 has the supporting tables. This branch includes the Item 7 heading fix and
 its regression test. [Original patch](https://github.com/shashankgopalakrishnan-dotcom/Equity-Analyst-Project/blob/2168930fe46ccb219dc1aa1fab7bbf0f9a5bdea3/WEEK_7/team_desk_item_heading_fix.patch).
+
+The [Kroger patch review notes](https://github.com/shashankgopalakrishnan-dotcom/Equity-Analyst-Project/blob/1466933f4fe44d1b8647e9f255976bc9900c0110/WEEK_7/TEAM_DESK_KROGER_PATCH_NOTES.md) describe the exact code behind that run. The patch targets `aa200e5` and overlaps the team's later filing parser and context changes. Its adoption and an independent clean-clone run of this team snapshot remain open. The assistant-assisted Kroger run used Shashank's local key.
