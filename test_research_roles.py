@@ -135,6 +135,15 @@ class RoleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             section_ranges('No recognizable section heading.', '7')
 
+    def test_split_item_headings_select_mda_and_stop_at_market_risk(self):
+        text = ('Item 7. Contents\nItem 7A. Contents\n'
+                'It em 7. Management discussion\n' + 'Operating discussion. ' * 12 +
+                '\nIte m 7A. Market risk\nRisk details.\nIt em 8. Statements')
+        lines = text.splitlines()
+        selected = [lines[i] for i in section_ranges(text, '7')]
+        self.assertEqual(selected[0], 'It em 7. Management discussion')
+        self.assertNotIn('Ite m 7A. Market risk', selected)
+
     def test_incorporated_mda_is_limited_to_its_section(self):
         text = ('Financial report\nManagement’s Discussion and Analysis\n' +
                 'Management discusses operating results and liquidity, subject to execution risk.\n' * 4 +

@@ -80,7 +80,7 @@ def section_ranges(text, item):
     lines = text.splitlines()
     headings = []
     for i, line in enumerate(lines):
-        match = re.match(r'^\W*item\s+(\d{1,2}[A-C]?)\b', line, re.I)
+        match = re.match(r'^\W*i\s*t\s*e\s*m\s+(\d{1,2}[A-C]?)\b', line, re.I)
         if match:
             headings.append((i, match[1].upper()))
     ranges = []

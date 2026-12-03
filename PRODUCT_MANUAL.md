@@ -21,6 +21,12 @@ The desk helps an absolute-return investor review an earnings release or screen 
 
 Both screens use the same saved registry, as of November 12, 2026, and the same August 14, 2026 start date. The registry contained 3,537 candidates. Two names reached factor scoring, and both lacked the necessary market-cap, insider ownership and incentive inputs. Removing market cap did not produce an eligible name. The other factor points stayed the same, with no verified nonzero retained points in this cohort. Ranking sensitivity will need a cohort with supported factor inputs. [Saved comparison](checkpoint_evidence/checkpoint4/spinoff-sensitivity.json)
 
+Shashank also checked a separate three-name snapshot as of November 22 using
+evidence retrieved December 2. Vylor and MSG Rangers kept 20 equity-award points
+each in both runs. Both remained unranked due to missing inputs. The later
+retrieval date limits point-in-time interpretation. [Source review](https://github.com/shashankgopalakrishnan-dotcom/Equity-Analyst-Project/blob/2168930fe46ccb219dc1aa1fab7bbf0f9a5bdea3/WEEK_7/spinoff_review/UPDATED_SOURCE_REVIEW.md)
+and [comparison](https://github.com/shashankgopalakrishnan-dotcom/Equity-Analyst-Project/blob/2168930fe46ccb219dc1aa1fab7bbf0f9a5bdea3/WEEK_7/spinoff_review/updated_comparison.json).
+
 ## Runs and limits
 
 | Run | Evidence | Scope |
@@ -50,3 +56,16 @@ review and sign-off. The team member reported no qualifying final report
 or worksheet published for these attempts. The stated CPRT and CTRN
 24-hour cutoffs were December 2 at 6:30:40 a.m. and 7:00:06 a.m. ET,
 respectively.
+
+### Later attempts and handoff
+
+Shashank's [dated handoff](https://github.com/shashankgopalakrishnan-dotcom/Equity-Analyst-Project/blob/2168930fe46ccb219dc1aa1fab7bbf0f9a5bdea3/WEEK_7/RESTART_HERE_CHECKPOINT4.md) reports no committed
+passing live report. It also records a late Marvell attempt, a Cracker Barrel
+attempt that still needed review, and a new clean virtual-environment check
+where a patched run received Purdue HTTP 500. The newest attempts in that
+record were in progress. The workshop notes must use the final run status and
+actual push time if those attempts are subsequently completed.
+
+The [revised product manual draft](https://github.com/shashankgopalakrishnan-dotcom/Equity-Analyst-Project/blob/2168930fe46ccb219dc1aa1fab7bbf0f9a5bdea3/WEEK_7/CHECKPOINT_4_PRODUCT_MANUAL_REVISED_DRAFT.md)
+has the supporting tables. This branch includes the Item 7 heading fix and
+its regression test. [Original patch](https://github.com/shashankgopalakrishnan-dotcom/Equity-Analyst-Project/blob/2168930fe46ccb219dc1aa1fab7bbf0f9a5bdea3/WEEK_7/team_desk_item_heading_fix.patch).

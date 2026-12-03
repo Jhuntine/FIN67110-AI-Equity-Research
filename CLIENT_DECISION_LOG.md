@@ -2,7 +2,7 @@
 
 **Client** An investor seeking absolute return.
 
-**Checkpoint 4 recommendation** Keep ADI on the watchlist and defer a new position on this evidence. The prior ADI worksheet's low case was $36.81 per share against a $378.75 pre-release close. The worksheet recorded a low-conviction view and relied on historical cash-flow capitalization. Before taking a position, review sustainable cash generation and maintenance capex using a later comparable filing and rerun the valuation with a dated price. The spin-off comparison supplies zero eligible ranked candidates on this saved snapshot.
+**Draft recommendation for team review** Keep ADI on the watchlist and defer a new position on this evidence. The prior ADI worksheet's low case was $36.81 per share against a $378.75 pre-release close. The worksheet recorded a low-conviction view and relied on historical cash-flow capitalization. Before taking a position, review sustainable cash generation and maintenance capex using a later comparable filing and rerun the valuation with a dated price. The spin-off comparison supplies zero eligible ranked candidates on this saved snapshot.
 
 | Date or evidence date | Decision | Evidence and reconsideration |
 | --- | --- | --- |
