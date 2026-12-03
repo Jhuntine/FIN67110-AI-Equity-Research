@@ -59,7 +59,7 @@ def canonical(url):
  return url.split('#',1)[0]
 
 class SharedSEC:
- def __init__(self,root,user_agent='',*,request=None,offline=False,saved_roots=(),archive_runs=()):
+ def __init__(self,root,user_agent='',*,request=None,offline=False,saved_roots=(),archive_runs=(),discover_archives=None):
   self.root=Path(root);self.ua=user_agent;self.request=request or requests.get;self.offline=offline;self.last=0
   self.folder=self.root/'sec_cache';self.folder.mkdir(exist_ok=True,parents=True)
   self.index=json.loads((self.folder/'index.json').read_text()) if (self.folder/'index.json').exists() else {}
@@ -68,12 +68,12 @@ class SharedSEC:
   self.saved_roots=[Path(p) for p in saved_roots];self.saved_inventory={}
   self.archive_roots=[Path(p).resolve()/'sec_cache' for p in archive_runs]
   self.archive_indexes={}
-  self.discovered_archives=None
+  self.discovered_archives=None if (not offline if discover_archives is None else discover_archives) else []
 
  def prior_archive(self,url):
   """Find exact-version SEC bytes in named archives, then sibling desk runs."""
   if self.discovered_archives is None:
-   self.discovered_archives=[] if self.offline else sorted(
+   self.discovered_archives=sorted(
        {index.parent.resolve() for index in self.root.parent.glob('*/sec_cache/index.json')
         if index.parent.parent.resolve()!=self.root.resolve()},
        reverse=True)

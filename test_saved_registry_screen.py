@@ -6,7 +6,7 @@ from datetime import date
 from integrated_desk import parts
 from integrated_desk.pipeline import Desk
 from integrated_desk.storage import put
-from test_integrated_desk import FakeParts
+from test_integrated_desk import FakeParts,local_packet
 
 class SavedRegistryTests(unittest.TestCase):
  def row(self,cik,ticker,shares):
@@ -27,7 +27,7 @@ class SavedRegistryTests(unittest.TestCase):
       from test_integrated_desk import team_files
       backend.events.append(ticker);team_files(Path(root)/'team',ticker)
      backend.team=team
-     folder=desk.execute('screen',registry=source)
+     folder=desk.execute('screen',registry=source,reuse=local_packet(p/'packet',ticker='FIRST'))
     status=json.loads((folder/'status.json').read_text());self.assertEqual(status['status'],'empty_screen' if empty else 'completed')
     self.assertEqual(backend.events,[] if empty else ['FIRST']);self.assertEqual(desk.order[:3],['Inputs','Seeker','Selection'])
     saved=json.loads((folder/'seeker/run_status.json').read_text());self.assertEqual(saved['downloads'],0);self.assertEqual(saved['asof'],'2026-11-01')

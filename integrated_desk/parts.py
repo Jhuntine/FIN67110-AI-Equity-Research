@@ -119,15 +119,24 @@ def import_team(root,source,shared,ticker):
  record_team_filings(shared,folder)
 
 def team(root,shared,ticker,mode,price,key):
- from equity_desk import Desk,resolve,filing_history
- from desk_flow import Runtime,EquityTeamFlow
+ from equity_desk import DATA,Desk,resolve,filing_history,select_filings
  folder=Path(root)/'team';folder.mkdir(exist_ok=True);client=TeamSEC(shared)
- if not key or key=='paste-here':raise ValueError('Set API_KEY in .env for Purdue GenAI Studio')
  identity=resolve(client.json('https://www.sec.gov/files/company_tickers.json'),ticker)
+ cik=identity['cik']
+ rows=filing_history(client,cik)
  selected_mode=mode
- rows=None
  if mode=='auto':
-  rows=filing_history(client,identity['cik']);selected_mode='annual' if any(r['form']=='10-K' for r in rows) else 'quarterly'
+  selected_mode='annual' if any(row['form']=='10-K' for row in rows) else 'quarterly'
+ selected=select_filings(client,cik,rows,selected_mode)
+ for filing in selected.values():
+  client.get(filing['primary_url'])
+ if selected_mode=='annual':
+  exhibit=selected['8-K']['release_url']
+  if not exhibit:raise ValueError('The selected local 8-K index is missing Exhibit 99.1.')
+  client.get(exhibit)
+ client.json(f'{DATA}/api/xbrl/companyfacts/CIK{cik}.json')
+ if not key or key=='paste-here':raise ValueError('Set API_KEY in .env for Purdue GenAI Studio')
+ from desk_flow import Runtime,EquityTeamFlow
  def factory(args):
   desk=Desk(client,args);desk._folder=folder;desk._company=identity
   desk.stamp=json.loads((Path(root)/'inputs/desk_input.json').read_text())['started_at']

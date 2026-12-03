@@ -2,6 +2,7 @@
 import contextlib,json,re,shutil,sys,time
 from datetime import datetime,date,timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 from . import parts,worksheet
 from .storage import SharedSEC,put,digest
@@ -107,7 +108,8 @@ class Desk:
   screen=target.lower()=='screen';self.ticker=None if screen else target.upper()
   if not screen and not TICKER.fullmatch(self.ticker):raise ValueError('Invalid ticker')
   self.output.mkdir(exist_ok=True,parents=True);self.root=self.output/(('SCREEN' if screen else self.ticker)+'_'+stamp);self.root.mkdir()
-  self.hook=Hook(self.root,self.forbidden);self.shared=SharedSEC(self.root,self.ua,offline=bool(team_run),archive_runs=archive_cache_from)
+  self.hook=Hook(self.root,self.forbidden);self.shared=SharedSEC(self.root,offline=True,archive_runs=archive_cache_from,
+                        discover_archives=not team_run)
   try:
    def ingest():
     nonlocal price
@@ -123,24 +125,35 @@ class Desk:
      from .reviewed import ingest
      ingest(self.root,worksheet_source,reviewed_worksheet,self.ticker)
     if team_run:public_seed(team_run,self.root/'inputs/team_seed')
-    if reuse:
-     from equity_desk import SecClient
-     public_seed(reuse,self.root/'inputs/sec_seed');seed=SecClient(self.ua or 'Offline contact@example.invalid',self.root/'inputs/sec_seed',self.ticker)
-     for url,response in seed.cache.items():self.shared.seed(url,response.content,'saved SEC input')
+    if self.ticker and not team_run:load_sec_inputs()
+   def load_sec_inputs():
+    from sec_reuse import seed
+    source=Path(reuse).expanduser() if reuse else PROJECT/'sec_inputs'/self.ticker
+    if not source.is_dir():
+     raise ValueError(f'Local SEC packet missing for {self.ticker}: {source}. '
+                      'Place the saved packet there or use --reuse-sec-inputs PATH.')
+    required=('company.json','filings.json','companyfacts_raw.json')
+    missing=[name for name in required if not (source/name).is_file()]
+    if missing:raise ValueError(f'Local SEC packet for {self.ticker} is missing: '+', '.join(missing))
+    client=SimpleNamespace(cache={})
+    seed(client,source,self.ticker)
+    for url,response in client.cache.items():
+     self.shared.seed(url,response.content,'local SEC packet')
+    put(self.root/'inputs/sec_seed/company.json',json.loads((source/'company.json').read_text()))
    self.phase('Inputs',ingest)
    if screen:
     asof=started.date();factors=json.loads((self.root/'inputs/factors.json').read_text());start=start if registry else (start or asof-timedelta(days=factors['window_days']))
-    if registry:
-     row=self.phase('Seeker',lambda:self.backend.saved_seeker(self.root,registry,start,asof,factors))
-    else:
-     row=self.phase('Seeker',lambda:self.backend.seeker(self.root,self.shared,start,asof,discovery_start,factors))
+    registry=registry or self.backend.latest_registry(PROJECT)
+    if not registry:raise ValueError('Screen requires a saved registry. Supply --registry PATH; SEC is disabled.')
+    row=self.phase('Seeker',lambda:self.backend.saved_seeker(self.root,registry,start,asof,factors))
     def select():
      if row is None:return None
      ticker=str((row.get('facts',{}).get('ticker') or {}).get('value','')).upper()
      if not TICKER.fullmatch(ticker):raise ValueError('Top ranked seeker result has no usable ticker')
      self.rename(ticker,stamp);self.ticker=ticker;return ticker
     self.phase('Selection',select)
-    skill_asof=json.loads((self.root/'seeker/run_status.json').read_text()).get('asof',str(asof)) if registry else str(asof)
+    skill_asof=json.loads((self.root/'seeker/run_status.json').read_text()).get('asof',str(asof))
+    if self.ticker:self.phase('Local SEC inputs',load_sec_inputs)
    else:
     source=Path(registry) if registry else self.backend.latest_registry(PROJECT)
     identity=next((self.root/'inputs'/name/'company.json' for name in ('team_seed','sec_seed') if (self.root/'inputs'/name/'company.json').exists()),None)

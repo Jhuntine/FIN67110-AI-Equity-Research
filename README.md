@@ -47,8 +47,7 @@ Copy-Item .env.example .env
 .venv/Scripts/python.exe lab05_page.py
 ```
 
-Set the Purdue model key and your SEC contact information in `.env` before
-starting a live run. Open <http://127.0.0.1:8080> and enter a ticker. Use the
+Set the Purdue model key in `.env` before starting a new analysis. Open <http://127.0.0.1:8080> and enter a ticker. Use the
 same executable from the CLI. For a live ticker, pass the EDGAR acceptance
 timestamp with its time-zone offset and the applicable exchange calendar:
 
@@ -61,14 +60,30 @@ the provider receipt at `inputs/closing_price.json`. If you obtained an
 independent close, use `--price PRICE` and retain the dated source with the
 run evidence. Quarterly mode does not annualize quarterly EPS for P/E.
 
-For a fresh run, the desk first checks earlier runs in the same output folder
-for each exact SEC filing URL. It verifies the saved checksum and copies the
-filing into the new run for audit and replay. SEC submissions and company facts
-are refreshed during a fresh run, so new filings can still be discovered.
-A filing is requested from SEC if no valid local copy can supply it.
-Use `--archive-cache-from PATH_TO_RUN` to include a run from another output folder.
-`--reuse-sec-inputs` is for the frozen per-issuer inputs of a specific prior
-release. Do not use a stale issuer snapshot to detect a new release.
+### Local SEC inputs
+
+The integrated desk makes no SEC requests. Before running a new ticker,
+put its prepared packet in `sec_inputs/TICKER/`, or point the CLI to a packet
+with `python desk.py TICKER --reuse-sec-inputs PATH_TO_PACKET`. The browser
+uses the default `sec_inputs/TICKER/` location. A newer release requires an
+updated local packet.
+
+The packet contains the issuer identity in `company.json` (`ticker`, `title`,
+and `cik_str`), the saved filing-history rows in `filings.json` (an array in
+the format saved by the original desk), and `companyfacts_raw.json`. Include
+the original filing indexes, primary documents and earnings exhibit needed
+for the selected mode. Map each exact SEC URL to the saved relative filename
+in `filing_files.json`, then build the checksum manifest locally:
+
+```bash
+python sec_reuse.py sec_inputs/TICKER
+```
+
+The desk can also reuse exact, checksum-validated filing documents from earlier
+runs in the same output directory. Use `--archive-cache-from PATH_TO_RUN` to
+include another run's archive. A missing required file stops the desk and the
+run log identifies the missing URL. Purdue model calls and the optional market
+price lookup are separate from SEC input.
 
 To repeat the spin-off weight comparison without downloads, run
 `python -m spinoff_seeker.sensitivity PATH_TO_REGISTRY --start-date YYYY-MM-DD --factors PATH_TO_FACTORS`
@@ -84,8 +99,8 @@ Run the fixed desk pipeline from this project folder:
 .venv/bin/python -u -B desk.py --replay runs/live/SAVED_DESK_RUN
 ```
 
-`desk.py` uses code, never a model, to run the seeker first for `screen`, select
-the first ranked ticker in that newly saved screen, run the agent team, and then
+`desk.py` uses code, never a model, to run the seeker first for `screen`, rescore a saved registry,
+select the first ranked ticker, run the agent team, and then
 launch the worksheet. A typed ticker uses the latest saved seeker registry; it
 does not start another market scan. `--registry PATH` selects an explicit saved
 registry. A ticker absent from that registry gets `not applicable` spinoff parts
@@ -95,20 +110,15 @@ the command saves `not applicable` and does not invent a research subject.
 The integrated command defaults to `--mode auto`: use annual mode if an original
 10-K exists, otherwise use quarterly mode. `--mode annual` and `--mode quarterly`
 remain available. The original `equity_desk.py` default remains annual. Optional
-`--price` is a user input, not a fetched closing price. For a screen, the default
-distribution start is the current date minus the configured window; older Form
-10 discovery still starts in 1994. `--start-date YYYY-MM-DD` and
-`--discovery-start YYYY-MM-DD` expose those choices. A market-wide screen can
-still take a long time. Incomplete candidate work stops this pipeline rather
-than being represented as a complete screen.
+`--price` is a user input, not a fetched closing price. For a saved screen, the default distribution start is the registry's as-of
+date minus the configured window. Use `--start-date YYYY-MM-DD` to override it.
 
 One `runs/live/TICKER_<command-start-date-time>_<id>/` folder contains `seeker/`,
 `skill/`, `team/`, `worksheet/`, `sec_cache/` and the final report. A screen's
 temporary `SCREEN_...` folder is renamed after selection, preserving the command
 start time. An empty screen keeps `SCREEN_...`. Immutable SEC responses are
 checksum-validated and shared by all parts. A saved complete submission can
-also supply an exhibit without another download. Historical seeker caches are
-ingested before fetching a missing filing. `--reuse-sec-inputs PATH` imports
+also supply an exhibit without another download. Historical seeker caches can supply saved filing documents. `--reuse-sec-inputs PATH` imports
 the existing per-issuer SEC input format. No component creates a separate
 legacy output run outside this common folder.
 

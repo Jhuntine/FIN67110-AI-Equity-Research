@@ -29,13 +29,31 @@ def team_files(folder,ticker='TEST'):
  put(folder/'run_status.json',{'status':'passed','semantic_completed':True,'number_count':1})
  put(folder/'verifier_output.json',{'semantic_completed':True,'marks':[{'id':'N00001','mark':'correct'}]})
 
+def local_packet(folder,ticker='TEST',include_document=True):
+ from sec_reuse import build_manifest
+ folder.mkdir(parents=True,exist_ok=True)
+ put(folder/'company.json',{'ticker':ticker,'title':'Fixture Issuer','cik':'0000000001','cik_str':1})
+ put(folder/'filings.json',[])
+ put(folder/'companyfacts_raw.json',{'cik':1})
+ if include_document:
+  (folder/'filing.htm').write_bytes(b'public filing')
+  put(folder/'filing_files.json',{URL:'filing.htm'})
+  build_manifest(folder)
+ return folder
+
+
 class FakeParts:
  skill_output=staticmethod(parts.skill_output)
  def __init__(self,empty=False,fail=False):self.empty=empty;self.fail=fail;self.events=[]
  def latest_registry(self,project):return None
  def candidate(self,path,ticker,cik=None):self.events.append('registry');return None
- def seeker(self,root,shared,*args):
-  self.events.append('seeker');shared.get(URL,'seeker');row=issuer();put(Path(root)/'seeker/screen.json',{'ranked':[] if self.empty else [row]});(Path(root)/'seeker/report.md').write_text('Latest fixture screen.\n');return None if self.empty else row
+ def saved_seeker(self,root,*args):
+  self.events.append('seeker')
+  row=issuer()
+  put(Path(root)/'seeker/screen.json',{'ranked':[] if self.empty else [row]})
+  put(Path(root)/'seeker/run_status.json',{'asof':'2026-11-19'})
+  (Path(root)/'seeker/report.md').write_text('Latest fixture screen.\n')
+  return None if self.empty else row
  def team(self,root,shared,ticker,*args):
   self.events.append('team');shared.get(URL,'team')
   if self.fail:raise ValueError('fixture team failure')
@@ -46,16 +64,16 @@ class FakeParts:
 class DeskTests(unittest.TestCase):
  def setUp(self):self.tmp=tempfile.TemporaryDirectory();self.p=Path(self.tmp.name)
  def tearDown(self):self.tmp.cleanup()
- def request(self,url,**kwargs):
-  self.requests.append(url);return SimpleNamespace(content=b'public filing',status_code=200,raise_for_status=lambda:None)
- def run_desk(self,target='TEST',backend=None):
-  self.requests=[];desk=Desk(self.p/'runs',backend=backend or FakeParts(),ua='Fixture contact@example.invalid')
-  with patch('requests.get',side_effect=self.request),contextlib.redirect_stdout(io.StringIO()):folder=desk.execute(target)
+ def run_desk(self,target='TEST',backend=None,include_document=True):
+  desk=Desk(self.p/'runs',backend=backend or FakeParts())
+  packet=local_packet(self.p/f'packet_{include_document}',include_document=include_document)
+  with patch('requests.get',side_effect=AssertionError('No SEC HTTP')),contextlib.redirect_stdout(io.StringIO()):
+   folder=desk.execute(target,registry=self.p/'registry.json' if target=='screen' else None,reuse=packet)
   return desk,folder
- def test_screen_order_shared_download_one_folder_and_hook_every_output(self):
+ def test_screen_order_local_inputs_one_folder_and_hook_every_output(self):
   backend=FakeParts();desk,folder=self.run_desk('screen',backend)
-  self.assertEqual(backend.events,['seeker','team']);self.assertEqual(desk.order,['Inputs','Seeker','Selection','Skill','Team','Worksheet','Final'])
-  self.assertEqual(self.requests,[URL]);self.assertTrue(folder.name.startswith('TEST_'))
+  self.assertEqual(backend.events,['seeker','team']);self.assertEqual(desk.order,['Inputs','Seeker','Selection','Local SEC inputs','Skill','Team','Worksheet','Final'])
+  self.assertEqual(desk.shared.downloads,0);self.assertTrue(folder.name.startswith('TEST_'))
   self.assertFalse(any(p.name.startswith('SCREEN_') for p in folder.parent.iterdir()))
   self.assertTrue((folder/'team/facts.json').exists());self.assertTrue((folder/'worksheet/worksheet.md').exists())
   self.assertEqual(json.loads((folder/'team/worksheet_input.json').read_text())['verified_report'],'verified_report.md')
@@ -65,39 +83,42 @@ class DeskTests(unittest.TestCase):
   for p in folder.rglob('*'):
    if p.is_file() and '.desk_audit' not in p.relative_to(folder).parts:self.assertEqual(receipts[p.relative_to(folder).as_posix()],digest(p))
   for log in (folder/'logs').glob('*.log'):self.assertIn('elapsed seconds:',log.read_text().splitlines()[-1])
- def test_fresh_run_reuses_filing_but_refreshes_metadata_and_fetches_new_accession(self):
-  submissions='https://data.sec.gov/submissions/CIK0000000001.json'
-  newer=URL.replace('000000000126000001','000000000126000002')
-
-  class EarningsParts(FakeParts):
-   def __init__(self,new_filing=None):
-    super().__init__()
-    self.new_filing=new_filing
-   def team(self,root,shared,ticker,*args):
-    shared.get(submissions)
-    super().team(root,shared,ticker,*args)
-    if self.new_filing:
-     shared.get(self.new_filing)
-
-  _,first=self.run_desk(backend=EarningsParts())
-  self.assertEqual(self.requests,[submissions,URL])
-  desk,second=self.run_desk(backend=EarningsParts(newer))
-  self.assertEqual(self.requests,[submissions,newer])
-  self.assertEqual(desk.shared.downloads,2)
+ def test_fresh_run_reuses_prior_filing_when_local_packet_has_no_document(self):
+  _,first=self.run_desk()
+  desk,second=self.run_desk(include_document=False)
+  self.assertEqual(desk.shared.downloads,0)
   first_index=json.loads((first/'sec_cache/index.json').read_text())
   second_index=json.loads((second/'sec_cache/index.json').read_text())
   self.assertEqual(second_index[URL]['sha256'],first_index[URL]['sha256'])
   self.assertEqual(second_index[URL]['origin'],'validated archive from prior run')
-  self.assertEqual(second_index[submissions]['origin'],'SEC download')
-  self.assertTrue((second/'final_report.md').is_file())
 
- def test_corrupt_automatic_archive_is_not_reused(self):
+ def test_missing_or_corrupt_filing_stops_without_sec_http(self):
   _,first=self.run_desk()
   index=json.loads((first/'sec_cache/index.json').read_text())
   (first/'sec_cache'/index[URL]['file']).write_bytes(b'changed')
-  desk,_=self.run_desk()
-  self.assertEqual(self.requests,[URL])
-  self.assertEqual(desk.shared.index[URL]['origin'],'SEC download')
+  with self.assertRaisesRegex(PartFailure,'No saved SEC response|no saved SEC response') as result:
+   self.run_desk(include_document=False)
+  self.assertFalse((result.exception.folder/'final_report.md').exists())
+
+ def test_unseen_ticker_without_packet_stops_in_inputs(self):
+  desk=Desk(self.p/'runs',backend=FakeParts())
+  with patch('requests.get',side_effect=AssertionError('No SEC HTTP')),contextlib.redirect_stdout(io.StringIO()),self.assertRaisesRegex(PartFailure,'Local SEC packet missing for NEW') as result:
+   desk.execute('NEW',reuse=self.p/'absent')
+  self.assertEqual(result.exception.part,'Inputs')
+  self.assertEqual(desk.shared.downloads,0)
+
+ def test_unseen_ticker_can_run_using_default_local_packet(self):
+  local_packet(self.p/'sec_inputs/NEW',ticker='NEW')
+  desk=Desk(self.p/'runs',backend=FakeParts())
+  with patch('integrated_desk.pipeline.PROJECT',self.p),patch('requests.get',side_effect=AssertionError('No SEC HTTP')),contextlib.redirect_stdout(io.StringIO()):
+   factors=self.p/'spinoff_seeker/factors.json'
+   factors.parent.mkdir()
+   source=Path(__file__).parent
+   shutil.copyfile(source/'spinoff_seeker/factors.json',factors)
+   shutil.copyfile(source/'worksheet_rules.json',self.p/'worksheet_rules.json')
+   folder=desk.execute('NEW')
+  self.assertTrue((folder/'final_report.md').is_file())
+  self.assertEqual(desk.shared.downloads,0)
 
  def test_unknown_ticker_spinoff_not_applicable_but_team_and_worksheet_run(self):
   _,folder=self.run_desk();self.assertIsNone(json.loads((folder/'inputs/spinoff.json').read_text()))
@@ -106,10 +127,9 @@ class DeskTests(unittest.TestCase):
   from datetime import datetime
   cutoff=datetime.fromisoformat('2026-11-24T07:03:22-05:00')
   receipt={'ticker':'TEST','close':'80.25','trading_date':'2026-11-23','adjusted':False}
-  self.requests=[]
-  desk=Desk(self.p/'dated',backend=FakeParts(),ua='Fixture contact@example.invalid')
-  with patch('requests.get',side_effect=self.request), patch('closing_price.read_close',return_value=receipt) as close, contextlib.redirect_stdout(io.StringIO()):
-   folder=desk.execute('TEST',price_cutoff=cutoff,price_calendar='NASDAQ')
+  desk=Desk(self.p/'dated',backend=FakeParts())
+  with patch('requests.get',side_effect=AssertionError('No SEC HTTP')), patch('closing_price.read_close',return_value=receipt) as close, contextlib.redirect_stdout(io.StringIO()):
+   folder=desk.execute('TEST',price_cutoff=cutoff,price_calendar='NASDAQ',reuse=local_packet(self.p/'packet'))
   close.assert_called_once_with('TEST',cutoff,calendar_name='NASDAQ')
   self.assertEqual(json.loads((folder/'inputs/closing_price.json').read_text()),receipt)
   self.assertEqual(json.loads((folder/'inputs/desk_input.json').read_text())['price'],80.25)
@@ -118,8 +138,8 @@ class DeskTests(unittest.TestCase):
   self.assertEqual(backend.events,['seeker']);self.assertFalse((folder/'team').exists())
   self.assertIn('not applicable',(folder/'final_report.md').read_text());self.assertEqual(json.loads((folder/'status.json').read_text())['status'],'empty_screen')
  def test_failure_stops_pipeline_and_preserves_named_error_and_folder(self):
-  backend=FakeParts(fail=True);self.requests=[];desk=Desk(self.p/'failed',backend=backend,ua='Fixture a@b.invalid')
-  with patch('requests.get',side_effect=self.request),contextlib.redirect_stdout(io.StringIO()),self.assertRaises(PartFailure) as caught:desk.execute('TEST')
+  backend=FakeParts(fail=True);desk=Desk(self.p/'failed',backend=backend)
+  with patch('requests.get',side_effect=AssertionError('No SEC HTTP')),contextlib.redirect_stdout(io.StringIO()),self.assertRaises(PartFailure) as caught:desk.execute('TEST',reuse=local_packet(self.p/'packet'))
   self.assertEqual(caught.exception.part,'Team');self.assertIn('fixture team failure',caught.exception.error)
   self.assertTrue((desk.root/'status.json').exists());self.assertFalse((desk.root/'worksheet').exists())
  def test_offline_replay_rebuilds_identical_report_without_any_network(self):

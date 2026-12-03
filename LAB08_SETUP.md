@@ -9,8 +9,7 @@ python3.12 -m venv .venv
 cp .env.example .env
 ```
 
-Edit `.env` locally. Replace `API_KEY` with your Purdue GenAI Studio key and
-`SEC_USER_AGENT` with your name and contact email. Do not commit `.env`, keys,
+Edit `.env` locally. Replace `API_KEY` with your Purdue GenAI Studio key. Do not commit `.env`, keys,
 credentials, virtual environments, downloaded filings or local run folders.
 The example contains placeholders only. `purdue_genai.json` contains public
 endpoint/model settings, not credentials. Purdue access to the configured
@@ -22,18 +21,17 @@ No model or SEC request is needed for the following entry-point checks:
 .venv/bin/python -B lab05_page.py --help
 ```
 
-Run a ticker, a fresh market-wide screen, or a saved-registry screen:
+Run a ticker with a [prepared local SEC packet](README.md#local-sec-inputs)
+or score a saved registry:
 
 ```bash
-.venv/bin/python -u -B desk.py TICKER
-.venv/bin/python -u -B desk.py screen
+.venv/bin/python -u -B desk.py TICKER --reuse-sec-inputs /path/to/packet
 .venv/bin/python -u -B desk.py screen --registry /path/to/registry.json
 ```
 
-The live screen can take a long time and fetch SEC data. The saved-registry
-Seeker node does not refresh filings or prices; it preserves the registry's
-as-of date and warnings. If it selects a ticker, the subsequent team can fetch
-missing issuer data and call Purdue. An empty screen ends with
+The integrated desk reads SEC inputs locally. A saved screen preserves the
+registry's as-of date and warnings. If it selects a ticker, the team needs a
+local packet for that ticker and can call Purdue. An empty screen ends with
 `Spinoff parts: not applicable` and `Run status: empty_screen`.
 
 Start the local page:
