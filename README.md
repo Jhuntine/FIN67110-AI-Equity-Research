@@ -61,9 +61,12 @@ the provider receipt at `inputs/closing_price.json`. If you obtained an
 independent close, use `--price PRICE` and retain the dated source with the
 run evidence. Quarterly mode does not annualize quarterly EPS for P/E.
 
-For a fresh run using a prior run's archive, add
-`--archive-cache-from PATH_TO_RUN`. It validates historical filing checksums
-and requests missing archives and current issuer metadata from SEC.
+For a fresh run, the desk first checks earlier runs in the same output folder
+for each exact SEC filing URL. It verifies the saved checksum and copies the
+filing into the new run for audit and replay. SEC submissions and company facts
+are refreshed during a fresh run, so new filings can still be discovered.
+A filing is requested from SEC if no valid local copy can supply it.
+Use `--archive-cache-from PATH_TO_RUN` to include a run from another output folder.
 `--reuse-sec-inputs` is for the frozen per-issuer inputs of a specific prior
 release. Do not use a stale issuer snapshot to detect a new release.
 

@@ -68,6 +68,34 @@ class SharedSEC:
   self.saved_roots=[Path(p) for p in saved_roots];self.saved_inventory={}
   self.archive_roots=[Path(p).resolve()/'sec_cache' for p in archive_runs]
   self.archive_indexes={}
+  self.discovered_archives=None
+
+ def prior_archive(self,url):
+  """Find exact-version SEC bytes in named archives, then sibling desk runs."""
+  if self.discovered_archives is None:
+   self.discovered_archives=[] if self.offline else sorted(
+       {index.parent.resolve() for index in self.root.parent.glob('*/sec_cache/index.json')
+        if index.parent.parent.resolve()!=self.root.resolve()},
+       reverse=True)
+  explicit=set(self.archive_roots)
+  for root in dict.fromkeys([*self.archive_roots,*self.discovered_archives]):
+   try:
+    if root not in self.archive_indexes:
+     index=json.loads((root/'index.json').read_text(encoding='utf-8'))
+     if not isinstance(index,dict):raise ValueError('Invalid archive index')
+     self.archive_indexes[root]=index
+    record=self.archive_indexes[root].get(url)
+    if record is None:continue
+    path=(root/record['file']).resolve()
+    if not path.is_relative_to(root):raise ValueError('Archive entry escapes its store')
+    contents=path.read_bytes()
+    if hashlib.sha256(contents).hexdigest()!=record['sha256']:
+     raise ValueError('Archive entry checksum mismatch')
+    return contents
+   except (OSError,ValueError,TypeError,KeyError) as exc:
+    if root in explicit:
+     raise ValueError('Invalid archived SEC response for '+url) from exc
+  return None
  def relocate(self,root):self.root=Path(root);self.folder=self.root/'sec_cache'
  def note(self,url,part,form=None):
   match=re.search(r'/Archives/edgar/data/(\d+)/(\d{18})/',url)
@@ -85,7 +113,10 @@ class SharedSEC:
   if url in self.index:
    if hashlib.sha256(data).hexdigest()!=self.index[url]['sha256']:raise ValueError('Two saved responses disagree for '+url)
    return
-  p.write_bytes(data);self.index[url]={'file':p.name,'sha256':digest(p),'origin':origin};put(self.folder/'index.json',self.index)
+  from spinoff_seeker.resume import atomic_json
+  p.write_bytes(data)
+  self.index[url]={'file':p.name,'sha256':hashlib.sha256(data).hexdigest(),'origin':origin}
+  atomic_json(self.folder/'index.json',self.index)
  def get(self,url,part='team'):
   requested=canonical(url)
   for _ in range(6):
@@ -97,16 +128,10 @@ class SharedSEC:
     self.hits+=1;self.note(url,part);return p.read_bytes()
    # Historical filings are immutable. Import an existing response into this
    # run before considering a download; all consumers then use this one copy.
-   if '/Archives/edgar/data/' in url:
-    for root in self.archive_roots:
-     if root not in self.archive_indexes:
-      self.archive_indexes[root]=json.loads((root/'index.json').read_text(encoding='utf-8'))
-     record=self.archive_indexes[root].get(url)
-     if not record:continue
-     path=(root/record['file']).resolve()
-     if not path.is_relative_to(root.resolve()) or not path.is_file() or digest(path)!=record['sha256']:
-      raise ValueError('Invalid archived SEC response for '+url)
-     self.seed(url,path.read_bytes(),'validated archive from prior run')
+   if re.search(r'^https://www\.sec\.gov/Archives/edgar/data/\d+/\d{18}/',url):
+    archived=self.prior_archive(url)
+    if archived is not None:
+     self.seed(url,archived,'validated archive from prior run')
      return self.get(url,part)
     key=hashlib.sha256(url.encode()).hexdigest()
     for root in self.saved_roots:

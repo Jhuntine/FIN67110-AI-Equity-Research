@@ -15,7 +15,7 @@ def main(argv=None):
  p.add_argument('--output',type=Path)
  p.add_argument('--registry',type=Path);p.add_argument('--team-run',type=Path,help='Import an already verified saved team run, without model or SEC requests')
  p.add_argument('--worksheet-source',type=Path,help='Saved Lab 07 evidence directory');p.add_argument('--reviewed-worksheet',type=Path,help='Reviewed Lab 07 Markdown to carry unchanged')
- p.add_argument('--archive-cache-from',type=Path,action='append',default=[],help='Reuse checksum-validated archived filings from an earlier run; issuer metadata stays fresh')
+ p.add_argument('--archive-cache-from',type=Path,action='append',default=[],help='Also check this earlier run for archived filings; sibling runs are checked automatically')
  p.add_argument('--reuse-sec-inputs',type=Path);p.add_argument('--start-date',type=date.fromisoformat)
  p.add_argument('--discovery-start',type=date.fromisoformat,default=date(1994,1,1));a=p.parse_args(argv)
  if bool(a.target)==bool(a.replay):p.error('Supply one ticker/screen or --replay SAVED_DESK_RUN')

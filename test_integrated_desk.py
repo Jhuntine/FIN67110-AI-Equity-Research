@@ -65,6 +65,40 @@ class DeskTests(unittest.TestCase):
   for p in folder.rglob('*'):
    if p.is_file() and '.desk_audit' not in p.relative_to(folder).parts:self.assertEqual(receipts[p.relative_to(folder).as_posix()],digest(p))
   for log in (folder/'logs').glob('*.log'):self.assertIn('elapsed seconds:',log.read_text().splitlines()[-1])
+ def test_fresh_run_reuses_filing_but_refreshes_metadata_and_fetches_new_accession(self):
+  submissions='https://data.sec.gov/submissions/CIK0000000001.json'
+  newer=URL.replace('000000000126000001','000000000126000002')
+
+  class EarningsParts(FakeParts):
+   def __init__(self,new_filing=None):
+    super().__init__()
+    self.new_filing=new_filing
+   def team(self,root,shared,ticker,*args):
+    shared.get(submissions)
+    super().team(root,shared,ticker,*args)
+    if self.new_filing:
+     shared.get(self.new_filing)
+
+  _,first=self.run_desk(backend=EarningsParts())
+  self.assertEqual(self.requests,[submissions,URL])
+  desk,second=self.run_desk(backend=EarningsParts(newer))
+  self.assertEqual(self.requests,[submissions,newer])
+  self.assertEqual(desk.shared.downloads,2)
+  first_index=json.loads((first/'sec_cache/index.json').read_text())
+  second_index=json.loads((second/'sec_cache/index.json').read_text())
+  self.assertEqual(second_index[URL]['sha256'],first_index[URL]['sha256'])
+  self.assertEqual(second_index[URL]['origin'],'validated archive from prior run')
+  self.assertEqual(second_index[submissions]['origin'],'SEC download')
+  self.assertTrue((second/'final_report.md').is_file())
+
+ def test_corrupt_automatic_archive_is_not_reused(self):
+  _,first=self.run_desk()
+  index=json.loads((first/'sec_cache/index.json').read_text())
+  (first/'sec_cache'/index[URL]['file']).write_bytes(b'changed')
+  desk,_=self.run_desk()
+  self.assertEqual(self.requests,[URL])
+  self.assertEqual(desk.shared.index[URL]['origin'],'SEC download')
+
  def test_unknown_ticker_spinoff_not_applicable_but_team_and_worksheet_run(self):
   _,folder=self.run_desk();self.assertIsNone(json.loads((folder/'inputs/spinoff.json').read_text()))
   self.assertIn('not applicable',(folder/'final_report.md').read_text());self.assertTrue((folder/'team/verified_report.md').exists())
