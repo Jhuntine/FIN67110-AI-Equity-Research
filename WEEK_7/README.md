@@ -17,6 +17,7 @@ On December 3, the Kroger (KR) desk run passed automated verification with all 2
 | Product manual and evidence tables | [Product manual](PRODUCT_MANUAL.md) |
 | Client recommendation and decision log | [Client decision log](CLIENT_DECISION_LOG.md) |
 | Individual contributions | [Team contributions](TEAM_CONTRIBUTIONS.md) |
+| Team judgment | [Team judgment](TEAM_JUDGMENT.md) |
 | Human audit worksheets and role diagnosis | [Kroger human audit](KR_HUMAN_AUDIT_WORKSHEET.md), [ADI team report audit](../checkpoint_evidence/checkpoint4/ADI_HUMAN_AUDIT_WORKSHEET.md), [Netflix 11-claim audit](../checkpoint_evidence/checkpoint4/CLAIM_AUDIT.md) |
 | This week's earnings report | [Kroger live-run evidence and timestamps](../checkpoint_evidence/checkpoint4/kroger/README.md) |
 
