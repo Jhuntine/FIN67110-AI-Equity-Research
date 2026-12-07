@@ -2,6 +2,60 @@
 
 The desk helps an absolute-return investor review an earnings release or screen for U.S. spin-offs. The final report includes the source accessions, verified research, and a worksheet. See the [repository README](../README.md#checkpoint-4-quick-start) for installation and commands.
 
+## 1. Ready check
+
+| Date (ET) | Runner | Environment | Commands | Help and barriers | Result |
+| --- | --- | --- | --- | --- | --- |
+| Dec. 6, 2026 | Joseph Huntine | Fresh clone of `checkpoint4` at `df361fc`. Windows PowerShell, Python 3.12.10 and a new `.venv`. I used my own Purdue GenAI Studio `API_KEY` and `SEC_USER_AGENT` in the local `.env`. | [Exact PowerShell commands](#powershell-commands) | Codex helped locate the branch and local settings, adapt the setup commands, prepare the COST filing packet, and diagnose Windows failures. The `py` launcher was unavailable and Windows Application Control blocked the `uv` Python executable. The Microsoft Store Python worked. | Dependencies installed, `pip check` and CLI help passed, and the page returned HTTP 200 at `127.0.0.1:8080`. Purdue model discovery and a short request passed with `gpt-oss:120b`. The seeker suite passed all 97 tests. The targeted desk suite ran 47 tests with 1 failure and 2 errors. The live COST run failed in the Team stage. |
+
+### PowerShell commands
+
+The first clone used the default `main` branch. Codex ran the setup and checks on my Windows machine from the root of a separate fresh clone of `checkpoint4`, the branch that contains this manual. Codex copied `.env.example` and filled in the two settings from my local files. The web page had no completed saved report when first opened.
+
+```powershell
+git clone --branch checkpoint4 https://github.com/hermione0305/FIN67110-AI-Equity-Research.git FIN67110-AI-Equity-Research-checkpoint4
+python -m uv venv --python 3.12 --seed .venv
+winget install --id 9NCVDN91XZQP --exact --source msstore --accept-package-agreements --accept-source-agreements --disable-interactivity
+python3.12.exe -m venv --clear .venv
+.venv/Scripts/python.exe --version
+.venv/Scripts/python.exe -m pip install -r requirements_lab08.txt
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+.venv/Scripts/python.exe desk.py --help
+.venv/Scripts/python.exe -m pip check
+.venv/Scripts/python.exe lab05_page.py
+```
+
+The server ran in a separate PowerShell session for these checks. I used UTF-8 mode for tests and desk runs because an earlier Windows test decoded an em dash incorrectly.
+
+```powershell
+(Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8080/).StatusCode
+(Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8080/api/latest).StatusCode
+.venv/Scripts/python.exe check_purdue.py --list-only
+.venv/Scripts/python.exe check_purdue.py
+.venv/Scripts/python.exe -X utf8 -B -m unittest -v test_integrated_desk.DeskTests.test_screen_order_local_inputs_one_folder_and_hook_every_output test_integrated_desk.DeskTests.test_offline_replay_rebuilds_identical_report_without_any_network
+.venv/Scripts/python.exe -X utf8 -B -m unittest -v test_reviewed_worksheet test_saved_registry_screen test_integrated_desk.DeskTests test_integrated_desk.IntegrationBoundaryTests test_closing_price test_lab09_quarterly_saved
+.venv/Scripts/python.exe -X utf8 -B spinoff_seeker/run_tests.py
+```
+
+The offline replay fixture passed. Two desk tests reported `[WinError 5]` when renaming a `SCREEN_…` run directory during ticker selection. One web test expected a Unix-style `/desk.py` suffix on a Windows path. An offline replay of an older saved Microsoft report stopped in the Team stage when the verifier could not reuse the saved semantic responses.
+
+```powershell
+$p = 'C:\Users\josep\orca\Financial-Analysis\Checkpoint 3\FIN67110-AI-Equity-Research-lab08-team-share\runs\live\MSFT_2026-11-22_14-32-40_879763-0500_17f05cb9f6'
+.venv/Scripts/python.exe -X utf8 -u -B desk.py --replay $p
+```
+
+For COST, I reused saved filing documents and company facts, retrieved the three filing indexes from EDGAR using my `SEC_USER_AGENT`, and built a checksum manifest for seven filing documents. The closing-price attempt stopped at Inputs because Windows Application Control blocked pandas from loading its `tzconversion` extension. I retried without a price.
+
+```powershell
+.venv/Scripts/python.exe sec_reuse.py sec_inputs/COST
+.venv/Scripts/python.exe -X utf8 -u -B desk.py COST --mode annual --price-cutoff 2026-09-24T16:17:37-04:00 --price-calendar NASDAQ
+.venv/Scripts/python.exe -X utf8 -u -B desk.py COST --mode annual
+```
+
+The retry exited with code 1. Purdue returned `finish_reason=length` on the Research Analyst repair. The Verifier completed semantic checks in 15 batch attempts and recorded 48 unresolved numbers out of 146. The run saved its draft and audit in `runs/live/COST_2026-12-06_20-43-19_106111-0500_b1fcf14aa3/`. It stopped before producing a final report or worksheet.
+
+## Desk stages
+
 | Stage | What it does | Evidence to inspect |
 | --- | --- | --- |
 | SEC input | Selects filings from prepared local issuer data and reuses checksum-validated local documents. Missing SEC inputs stop the run. The optional market-price lookup can save a dated unadjusted closing-price receipt. | `sec_cache/index.json`, `team/selected_filings.json` |
