@@ -5,6 +5,17 @@ Purdue University - Fall 2026
 
 This repository contains my coursework and AI-assisted equity research projects.
 
+## Course checkpoints
+
+| Checkpoint | Materials |
+| --- | --- |
+| [Checkpoint 4 · Week 7](WEEK_7/) | Team 7 product manual, client decision log, individual contributions, Kroger report and signed audit |
+| [Checkpoint 3 · Week 6](WEEK_6/) | Team 7 proposal and Analog Devices live report |
+| [Checkpoint 2](checkpoint_evidence/lab04_checkpoint2/) | Costco verifier test and saved evidence |
+| [Checkpoint 1](NFLX_fallback_report.md) | Netflix fallback report and partner spot-check |
+
+To run the desk, see [Checkpoint 4 quick start](#checkpoint-4-quick-start).
+
 ## We own
 
 Our team owns the spin-off screen's market-cap sensitivity check.
@@ -24,15 +35,15 @@ For a clean clone, follow [Lab 08 setup](LAB08_SETUP.md), including the complete
 
 ## Checkpoint 4 quick start
 
-Read [Team 7’s Checkpoint 4](CHECKPOINT4.md) for the manual, client decision log,
+Read [Team 7’s Checkpoint 4](WEEK_7/) for the manual, client decision log,
 individual contributions and workshop demo.
 
-Use Python 3.12. On macOS:
+Run these commands from the repository root with Python 3.12. On macOS:
 
 ```bash
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements_lab08.txt
-cp .env.example .env
+if [ ! -f .env ]; then cp .env.example .env; fi
 .venv/bin/python desk.py --help
 .venv/bin/python lab05_page.py
 ```
@@ -42,17 +53,29 @@ On Windows PowerShell:
 ```powershell
 py -3.12 -m venv .venv
 .venv/Scripts/python.exe -m pip install -r requirements_lab08.txt
-Copy-Item .env.example .env
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
 .venv/Scripts/python.exe desk.py --help
 .venv/Scripts/python.exe lab05_page.py
 ```
 
-Set the Purdue model key in `.env` before starting a new analysis. Open <http://127.0.0.1:8080> and enter a ticker. Use the
-same executable from the CLI. For a live ticker, pass the EDGAR acceptance
-timestamp with its time-zone offset and the applicable exchange calendar:
+While `lab05_page.py` is running, open <http://127.0.0.1:8080>. To start a new
+analysis, set `API_KEY` in `.env` and prepare the ticker's
+[local SEC packet](#local-sec-inputs) before clicking Run.
+
+To run from the terminal, use the virtual environment's Python. Replace
+`TICKER`, the example timestamp, and the calendar with the ticker, its EDGAR
+acceptance timestamp (including the time-zone offset), and its exchange calendar.
+
+On macOS:
 
 ```bash
-python desk.py TICKER --price-cutoff 2026-12-02T16:06:37-05:00 --price-calendar NYSE
+.venv/bin/python desk.py TICKER --price-cutoff 2026-12-02T16:06:37-05:00 --price-calendar NYSE
+```
+
+On Windows PowerShell:
+
+```powershell
+.venv/Scripts/python.exe desk.py TICKER --price-cutoff 2026-12-02T16:06:37-05:00 --price-calendar NYSE
 ```
 
 The desk uses the last completed regular session as of that cutoff and saves
@@ -62,11 +85,10 @@ run evidence. Quarterly mode does not annualize quarterly EPS for P/E.
 
 ### Local SEC inputs
 
-The integrated desk makes no SEC requests. Before running a new ticker,
-put its prepared packet in `sec_inputs/TICKER/`, or point the CLI to a packet
-with `python desk.py TICKER --reuse-sec-inputs PATH_TO_PACKET`. The browser
-uses the default `sec_inputs/TICKER/` location. A newer release requires an
-updated local packet.
+The integrated desk reads SEC evidence from disk. Put the prepared packet in
+`sec_inputs/TICKER/` for the browser or CLI. To use a packet in another folder,
+add `--reuse-sec-inputs PATH_TO_PACKET` to the CLI command. Update the packet
+before running a newer release.
 
 The packet contains the issuer identity in `company.json` (`ticker`, `title`,
 and `cik_str`), the saved filing-history rows in `filings.json` (an array in
@@ -76,8 +98,11 @@ for the selected mode. Map each exact SEC URL to the saved relative filename
 in `filing_files.json`, then build the checksum manifest locally:
 
 ```bash
-python sec_reuse.py sec_inputs/TICKER
+.venv/bin/python sec_reuse.py sec_inputs/TICKER
 ```
+
+On Windows, use `.venv/Scripts/python.exe` in place of `.venv/bin/python` here
+and in the examples below.
 
 The desk can also reuse exact, checksum-validated filing documents from earlier
 runs in the same output directory. Use `--archive-cache-from PATH_TO_RUN` to
@@ -86,7 +111,7 @@ run log identifies the missing URL. Purdue model calls and the optional market
 price lookup are separate from SEC input.
 
 To repeat the spin-off weight comparison without downloads, run
-`python -m spinoff_seeker.sensitivity PATH_TO_REGISTRY --start-date YYYY-MM-DD --factors PATH_TO_FACTORS`
+`.venv/bin/python -m spinoff_seeker.sensitivity PATH_TO_REGISTRY --start-date YYYY-MM-DD --factors PATH_TO_FACTORS`
 with the saved run's start date and factor file.
 
 ## Integrated desk and local Lab 05 page
@@ -95,7 +120,7 @@ Run the fixed desk pipeline from this project folder:
 
 ```bash
 .venv/bin/python -u -B desk.py TICKER
-.venv/bin/python -u -B desk.py screen
+.venv/bin/python -u -B desk.py screen --registry PATH_TO_REGISTRY_JSON
 .venv/bin/python -u -B desk.py --replay runs/live/SAVED_DESK_RUN
 ```
 
@@ -184,6 +209,9 @@ Run the integrated offline tests:
 ```
 
 ## Lab 04: fixed CrewAI agent team
+
+This section documents the standalone Lab 04 command, `equity_desk.py`, which
+can download SEC filings. Use `desk.py` or the Lab 05 page for Checkpoint 4.
 
 Checkpoint 2 evidence is in [checkpoint_evidence/lab04_checkpoint2](checkpoint_evidence/lab04_checkpoint2/README.md).
 The seeded diluted EPS test passed: the Verifier marked $21.76 wrong and corrected
@@ -546,4 +574,6 @@ references. Python selects the first ranked row and then runs the existing
 Team → Worksheet → Final pipeline. Those later nodes keep their normal data
 and model requirements. If there is no ranked ticker, they are not started;
 the command prints `Spinoff parts: not applicable` and `Run status: empty_screen`.
-Without `--registry`, `desk.py screen` keeps its existing live-seeker behavior.
+Without `--registry`, `desk.py screen` looks for the latest saved registry in the
+project. If it finds none, it stops and asks for `--registry PATH`. A ranked
+ticker needs its own local SEC packet for the research stage.

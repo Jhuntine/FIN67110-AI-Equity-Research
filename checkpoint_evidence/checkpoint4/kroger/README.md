@@ -14,7 +14,9 @@ records push at 10:45:25 a.m. ET, 3h 41m 4s after acceptance.
 The recorded run passed, with 23 of 23 numeric annotations correct and zero
 unresolved. The worksheet has no dated close receipt for the user-entered
 $66.94 and reports per-share value and the release-versus-price view as
-unavailable. Human audit and team decision sign-off are pending.
+unavailable. Hermione Jiang completed the [human audit](../../../WEEK_7/KR_HUMAN_AUDIT_WORKSHEET.md).
+The team approved the [client recommendation](../../../WEEK_7/CLIENT_DECISION_LOG.md)
+to defer opening a new position.
 
 The artifacts above are copied from the [original report commit](https://github.com/shashankgopalakrishnan-dotcom/Equity-Analyst-Project/blob/bc0680d230e03282f5be2c1f3d556e8ce7452bd4/WEEK_7/runs/live/KR_2026-12-03_10-33-46_460344-0500_fa2c4db9f6/final_report.md).
 That run used a patched clone of the earlier team commit `aa200e5`.

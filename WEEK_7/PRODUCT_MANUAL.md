@@ -1,6 +1,6 @@
 # Team 7 product manual
 
-The desk helps an absolute-return investor review an earnings release or screen for U.S. spin-offs. The final report includes the source accessions, verified research, and a worksheet. See the [README](README.md#checkpoint-4-quick-start) for installation and commands.
+The desk helps an absolute-return investor review an earnings release or screen for U.S. spin-offs. The final report includes the source accessions, verified research, and a worksheet. See the [repository README](../README.md#checkpoint-4-quick-start) for installation and commands.
 
 | Stage | What it does | Evidence to inspect |
 | --- | --- | --- |
@@ -19,7 +19,7 @@ The desk helps an absolute-return investor review an earnings release or screen 
 | Baseline | 50 | 30 | 20 | 0 |
 | Market-cap weight set to zero | 0 | 30 | 20 | 0 |
 
-Both screens use the same saved registry, as of November 12, 2026, and the same August 14, 2026 start date. The registry contained 3,537 candidates. Two names reached factor scoring, and both lacked the necessary market-cap, insider ownership and incentive inputs. Removing market cap did not produce an eligible name. The other factor points stayed the same, with no verified nonzero retained points in this cohort. Ranking sensitivity will need a cohort with supported factor inputs. [Saved comparison](checkpoint_evidence/checkpoint4/spinoff-sensitivity.json)
+Both screens use the same saved registry, as of November 12, 2026, and the same August 14, 2026 start date. The registry contained 3,537 candidates. Two names reached factor scoring, and both lacked the necessary market-cap, insider ownership and incentive inputs. Removing market cap did not produce an eligible name. The other factor points stayed the same, with no verified nonzero retained points in this cohort. Ranking sensitivity will need a cohort with supported factor inputs. [Saved comparison](../checkpoint_evidence/checkpoint4/spinoff-sensitivity.json)
 
 Shashank also checked a separate three-name snapshot as of November 22 using
 evidence retrieved December 2. Vylor and MSG Rangers kept 20 equity-award points
@@ -32,10 +32,28 @@ and [comparison](https://github.com/shashankgopalakrishnan-dotcom/Equity-Analyst
 | Run | Evidence | Scope |
 | --- | --- | --- |
 | Alphabet and Microsoft | [Joseph's reports and comparisons](https://github.com/Jhuntine/Financial-Analysis/blob/00b65aaa9387a82e80ad64a8bba830fd1605a5cb/Checkpoint%203/Completed_Worksheets_2026-11-22/README.md) | Earlier offline replay with saved team inputs. Joseph used Windows. |
-| Analog Devices | [Published report](https://github.com/hermione0305/FIN67110-AI-Equity-Research/blob/a38efecb3853904368f79cc8d12e190d39c9c861/runs/live/ADI_2026-11-24_12-37-52_083862-0500_a5ba5da0f8/final_report.md) | Prior-week report ran on macOS, passed the final hook, and was committed 5h 36m 54s after EDGAR accepted the 8-K. The worksheet is labeled practice/after. |
-| Kroger (KR), Dec. 3 | [Final report](checkpoint_evidence/checkpoint4/kroger/final_report.md) and [worksheet](checkpoint_evidence/checkpoint4/kroger/worksheet/worksheet.md) | Passed 23/23 numeric checks on Shashank's patched clone. EDGAR accepted the 8-K at 7:04:21 a.m. ET. Shashank recorded push to his branch at 10:45:25 a.m. ET. The worksheet has no supported per-share value or dated receipt for the input price. |
+| Kroger (KR), Dec. 3 | [Original GitHub report](https://github.com/shashankgopalakrishnan-dotcom/Equity-Analyst-Project/blob/bc0680d230e03282f5be2c1f3d556e8ce7452bd4/WEEK_7/runs/live/KR_2026-12-03_10-33-46_460344-0500_fa2c4db9f6/final_report.md), [team copy](../checkpoint_evidence/checkpoint4/kroger/final_report.md), and [worksheet](../checkpoint_evidence/checkpoint4/kroger/worksheet/worksheet.md) | Passed 23/23 numeric checks on Shashank's patched clone. EDGAR accepted the 8-K at 7:04:21 a.m. ET. Shashank recorded the push to his branch at 10:45:25 a.m. ET, 3h 41m 4s after acceptance. The worksheet has no supported per-share value or dated receipt for the input price. |
 
 Keep provider exports in the locally authorized data location. A clean clone does not carry licensed market data or private credentials. A new analysis uses a prepared local SEC packet. The desk identifies any missing required filing without issuing an SEC request. Keep the data date, source, and filing period visible. Results can still depend on source availability, model capacity and latency.
+
+### Local desk integration check
+
+| Date (ET) | Runner | Environment | Setup help | Result |
+| --- | --- | --- | --- | --- |
+| Dec. 6, 2026 | Hermione Jiang | macOS, Python 3.12.4, existing virtual environment and Checkpoint 4 worktree | Codex supplied the test command | Both tests passed. Terminal reported `Ran 2 tests in 0.103s` and `OK`. |
+
+From the Checkpoint 4 project root, Hermione ran:
+
+```bash
+CREWAI_STORAGE_DIR="$(mktemp -d)" \
+CREWAI_DISABLE_TELEMETRY=true \
+"$HOME/FIN67110/.venv/bin/python" -B -m unittest -v \
+  test_integrated_desk.DeskTests.test_screen_order_local_inputs_one_folder_and_hook_every_output \
+  test_integrated_desk.DeskTests.test_offline_replay_rebuilds_identical_report_without_any_network
+```
+
+The first test exercised the integrated stage order, report assembly, and output
+checks with test inputs. The second rebuilt an identical fixture report offline.
 
 ## December 1 live-run attempts
 
@@ -51,8 +69,7 @@ verification safeguards enabled.
 
 The team member reports 72 passing offline tests on that branch, including the
 Item 7 regression, and a clean-clone CLI/UI help check using an existing
-environment. The ADI human-audit worksheet is prepared and awaits human
-review and sign-off. The team member reported no qualifying final report
+environment. The team member reported no qualifying final report
 or worksheet published for these attempts. The stated CPRT and CTRN
 24-hour cutoffs were December 2 at 6:30:40 a.m. and 7:00:06 a.m. ET,
 respectively.
@@ -64,7 +81,10 @@ attempt that still needed review, and a new clean virtual-environment check
 where a patched run received Purdue HTTP 500. See the [December 3 handoff](https://github.com/shashankgopalakrishnan-dotcom/Equity-Analyst-Project/blob/1466933f4fe44d1b8647e9f255976bc9900c0110/WEEK_7/RESTART_HERE_CHECKPOINT4.md) for the subsequent Kroger results.
 
 The [revised product manual draft](https://github.com/shashankgopalakrishnan-dotcom/Equity-Analyst-Project/blob/2168930fe46ccb219dc1aa1fab7bbf0f9a5bdea3/WEEK_7/CHECKPOINT_4_PRODUCT_MANUAL_REVISED_DRAFT.md)
-has the supporting tables. This branch includes the Item 7 heading fix and
-its regression test. [Original patch](https://github.com/shashankgopalakrishnan-dotcom/Equity-Analyst-Project/blob/2168930fe46ccb219dc1aa1fab7bbf0f9a5bdea3/WEEK_7/team_desk_item_heading_fix.patch).
+has the supporting tables. The team branch integrated Shashank's Item 7
+heading fix and regression test in commit `9ce0fa7`. [Original Item 7 patch](https://github.com/shashankgopalakrishnan-dotcom/Equity-Analyst-Project/blob/2168930fe46ccb219dc1aa1fab7bbf0f9a5bdea3/WEEK_7/team_desk_item_heading_fix.patch).
 
-The [Kroger patch review notes](https://github.com/shashankgopalakrishnan-dotcom/Equity-Analyst-Project/blob/1466933f4fe44d1b8647e9f255976bc9900c0110/WEEK_7/TEAM_DESK_KROGER_PATCH_NOTES.md) describe the exact code behind that run. The patch targets `aa200e5` and overlaps the team's later filing parser and context changes. Its adoption and an independent clean-clone run of this team snapshot remain open. The assistant-assisted Kroger run used Shashank's local key.
+Shashank's successful Kroger run used a patched clone based on `aa200e5` and
+his local key. That patch overlaps the team's later filing parser and context
+changes. Integration of the Kroger patch and an independent clean-clone run of
+the team snapshot remain open. [Kroger patch review notes](https://github.com/shashankgopalakrishnan-dotcom/Equity-Analyst-Project/blob/1466933f4fe44d1b8647e9f255976bc9900c0110/WEEK_7/TEAM_DESK_KROGER_PATCH_NOTES.md).

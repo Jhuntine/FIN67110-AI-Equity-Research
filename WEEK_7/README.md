@@ -9,16 +9,16 @@ We tested the desk on Google and Microsoft and published an Analog Devices repor
 On December 1, Shashank documented live-run attempts for CPRT, VSTS, and CTRN. None of those attempts produced a verified final report and worksheet. [Run notes](https://github.com/shashankgopalakrishnan-dotcom/Equity-Analyst-Project/blob/411d82e390f2a0efef1a9643c08e510bf87a1aa2/WEEK_7/CHECKPOINT_4_WORK_STATUS.md)
 
 
-On December 3, the Kroger (KR) desk run passed automated verification with all 23 numeric checks correct. Shashank's publication record places the push 3h 41m 4s after EDGAR acceptance. [Final report](checkpoint_evidence/checkpoint4/kroger/final_report.md) and [worksheet](checkpoint_evidence/checkpoint4/kroger/worksheet/worksheet.md).
+On December 3, the Kroger (KR) desk run passed automated verification with all 23 numeric checks correct. Shashank's publication record places the push 3h 41m 4s after EDGAR acceptance. [Original KR report on Shashank’s GitHub](https://github.com/shashankgopalakrishnan-dotcom/Equity-Analyst-Project/blob/bc0680d230e03282f5be2c1f3d556e8ce7452bd4/WEEK_7/runs/live/KR_2026-12-03_10-33-46_460344-0500_fa2c4db9f6/final_report.md). [Team copy of the final report](../checkpoint_evidence/checkpoint4/kroger/final_report.md) and [worksheet](../checkpoint_evidence/checkpoint4/kroger/worksheet/worksheet.md).
 
 | Deliverable | Location |
 | --- | --- |
-| Setup, run and demo instructions | [README](README.md#checkpoint-4-quick-start) |
+| Setup and run instructions | [Repository README](../README.md#checkpoint-4-quick-start) |
 | Product manual and evidence tables | [Product manual](PRODUCT_MANUAL.md) |
 | Client recommendation and decision log | [Client decision log](CLIENT_DECISION_LOG.md) |
 | Individual contributions | [Team contributions](TEAM_CONTRIBUTIONS.md) |
-| Human audit worksheets and role diagnosis | [ADI team report audit](checkpoint_evidence/checkpoint4/ADI_HUMAN_AUDIT_WORKSHEET.md), [Netflix 11-claim audit](checkpoint_evidence/checkpoint4/CLAIM_AUDIT.md) |
-| This week's earnings report | [Kroger live-run evidence and timestamps](checkpoint_evidence/checkpoint4/kroger/README.md) |
+| Human audit worksheets and role diagnosis | [Kroger human audit](KR_HUMAN_AUDIT_WORKSHEET.md), [ADI team report audit](../checkpoint_evidence/checkpoint4/ADI_HUMAN_AUDIT_WORKSHEET.md), [Netflix 11-claim audit](../checkpoint_evidence/checkpoint4/CLAIM_AUDIT.md) |
+| This week's earnings report | [Kroger live-run evidence and timestamps](../checkpoint_evidence/checkpoint4/kroger/README.md) |
 
 For Brightspace, submit the repository tree permalink at the reviewed full commit SHA.
 
